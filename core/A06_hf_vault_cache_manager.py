@@ -52,7 +52,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 
 from dotenv import dotenv_values
 
-PROJECT_ROOT = Path("/home/braderdin/studio-stock-engine")
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENV_LOCAL = PROJECT_ROOT / ".env.local"
 QUEUE_LOCK_DIR = Path("/tmp/sse_ram_queue_locks")
 

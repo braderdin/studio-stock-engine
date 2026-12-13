@@ -1,0 +1,102 @@
+name: "Z98 - Copy 4 Extra LoRA & Upscaler Models to HF Vault"
+
+on:
+  workflow_dispatch:
+    inputs:
+      vault_repo:
+        description: "Nama repo model persendirian anda di Hugging Face"
+        required: true
+        default: "braderdin007/chibi-models-vault"
+        type: string
+
+jobs:
+  mirror-extra-models-to-hf-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: "1. Tetapkan DNS Pantas (1.1.1.1 & 8.8.8.8)"
+        run: |
+          sudo bash -c 'printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf'
+
+      - name: "2. Sediakan Python & huggingface_hub"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Pasang huggingface_hub pantas (hf-xet)"
+        run: pip install -q "huggingface-hub>=0.28.0"
+
+      - name: "4. Tarik 4 Model Tambahan & Muat Naik ke HF Vault"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          VAULT_REPO: ${{ inputs.vault_repo }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi, hf_hub_download
+
+          token = os.environ["SSE_HF_TOKEN"].strip()
+          vault_repo = os.environ["VAULT_REPO"].strip()
+          api = HfApi(token=token)
+
+          api.create_repo(repo_id=vault_repo, repo_type="model", private=True, exist_ok=True)
+          print(f"Repo persendirian sedia: https://huggingface.co/{vault_repo}", flush=True)
+
+          # Format: (source_repo, expected_filename_in_source, destination_filename_in_vault)
+          models = [
+              (
+                  "xocialize/refcontrol-pose-klein-4b",
+                  "refcontrol-pose-klein-4b.safetensors",
+                  "xocialize__refcontrol-pose-klein-4b.safetensors",
+              ),
+              (
+                  "itslenoid/flux2-klein-4b",
+                  "comic-illustration-lora.safetensors",
+                  "itslenoid__flux2-klein-4b__comic-illustration-lora.safetensors",
+              ),
+              (
+                  "adirik/flux2-klein-4B",
+                  "pixelart_lora.safetensors",
+                  "adirik__flux2-klein-4B__pixelart_lora.safetensors",
+              ),
+              (
+                  "hlky/RealESRGAN_x4plus_anime_6B",
+                  "diffusion_pytorch_model.safetensors",
+                  "hlky__RealESRGAN_x4plus_anime_6B__diffusion_pytorch_model.safetensors",
+              ),
+          ]
+
+          existing = set(api.list_repo_files(repo_id=vault_repo, repo_type="model"))
+          for src_repo, src_path, dest_name in models:
+              if dest_name in existing:
+                  print(f"[LANGKAU] {dest_name} sudah wujud dalam {vault_repo}", flush=True)
+                  continue
+
+              # Pengesanan automatik laluan fail sebenar dalam repo sumber jika berada dalam subfolder
+              resolved_src_path = src_path
+              try:
+                  src_files = api.list_repo_files(repo_id=src_repo, repo_type="model")
+                  if resolved_src_path not in src_files:
+                      matches = [f for f in src_files if f.endswith(src_path)]
+                      if not matches:
+                          matches = [f for f in src_files if f.endswith(".safetensors")]
+                      if matches:
+                          resolved_src_path = matches[0]
+              except Exception as exc:
+                  print(f"[AMARAN] Gagal senarai fail {src_repo}: {exc}", flush=True)
+
+              print(f"[1/2 TARIK] {src_repo}/{resolved_src_path} ...", flush=True)
+              local_tmp = hf_hub_download(repo_id=src_repo, filename=resolved_src_path, token=token)
+              print(f"[2/2 HANTAR] -> {vault_repo}/{dest_name} ...", flush=True)
+              api.upload_file(
+                  path_or_fileobj=local_tmp,
+                  path_in_repo=dest_name,
+                  repo_id=vault_repo,
+                  repo_type="model",
+              )
+              os.remove(local_tmp)
+              print(f"[SIAP] {dest_name}", flush=True)
+
+          print("Kesemua 4 model tambahan berjaya disalin ke HF Vault!", flush=True)
+          PY

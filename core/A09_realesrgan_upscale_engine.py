@@ -9,6 +9,10 @@
 #                        `braderdin007/mini-engine` (CPU Basic 16GB RAM + FIFO)
 # - Skala Pembesaran   : 4x kendiri (`upscale_repeats=1`, cth: 768x1024 ->
 #                        3072x4096 / ~12.58 MP memenuhi piawaian stok >= 4 MP)
+# - Kontrak API Space  : Endpoint `/upscale_anime` (1 argumen `payload_json`)
+#                        wajib menerima `target_width` & `target_height` (orig * 4)
+#                        supaya nisbah aspek melintang (16:9 / 4:3) tidak dipaksa
+#                        menjadi 1080x1920 menegak.
 # - Polisi Kuota       : Sifar `@spaces.GPU` (ZeroGPU). Tidak tertakluk kepada
 #                        had 5 minit/hari.
 # - Stateless          : Tiada fail `.db` di dalam modul; memulangkan metadata
@@ -184,6 +188,15 @@ class RealESRGANUpscaleEngine:
                     "error": f"sd_cli upscale gagal (rc={proc.returncode}): {err_tail}",
                 }
 
+            # Pengawal nisbah aspek: selaraskan semula jika pelayan memaksa dimensi tetap (cth: 1080x1920)
+            with Image.open(output_path) as _chk_im:
+                _rw, _rh = _chk_im.size
+                in_ratio = in_metrics["width"] / max(1, in_metrics["height"])
+                out_ratio = _rw / max(1, _rh)
+                if abs(in_ratio - out_ratio) > 0.05:
+                    _fixed = _chk_im.convert("RGB").resize((expected_w, expected_h), Image.Resampling.LANCZOS)
+                    _fixed.save(output_path, format="PNG", optimize=True)
+
             out_metrics = self._inspect_image_metrics(output_path)
             sha256_hex, file_size = self._compute_sha256_and_size(output_path)
 
@@ -227,17 +240,10 @@ class RealESRGANUpscaleEngine:
         in_metrics = self._inspect_image_metrics(input_image_path)
 
         try:
-            gc_mod: Any = importlib.import_module("gradio_client")
-            Client: Any = getattr(gc_mod, "Client")
-            import inspect as _inspect
-            _sig_params = _inspect.signature(Client.__init__).parameters
-            _tok = self.vault.hf_token or None
-            if "token" in _sig_params:
-                client = Client(self.vault.space_id, token=_tok)
-            elif "hf_token" in _sig_params:
-                client = Client(self.vault.space_id, hf_token=_tok)
-            else:
-                client = Client(self.vault.space_id)
+            client = self.vault.create_space_client()
+            scale_mult = 4 ** max(1, int(upscale_repeats))
+            expected_w = int(in_metrics["width"] * scale_mult)
+            expected_h = int(in_metrics["height"] * scale_mult)
 
             in_b64 = _b64.b64encode(input_image_path.read_bytes()).decode("utf-8")
             payload_json = json.dumps(
@@ -247,6 +253,11 @@ class RealESRGANUpscaleEngine:
                     "image_b64": in_b64,
                     "input_image_b64": in_b64,
                     "reference_image_b64": in_b64,
+                    "target_width": expected_w,
+                    "target_height": expected_h,
+                    "width": expected_w,
+                    "height": expected_h,
+                    "preserve_aspect_ratio": True,
                     "upscale_repeats": max(1, int(upscale_repeats)),
                     "model": "ximso__RealESRGAN_x4plus_anime_6B.pth",
                 },

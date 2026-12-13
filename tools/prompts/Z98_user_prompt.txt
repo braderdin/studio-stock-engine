@@ -1,0 +1,8 @@
+Subreddit Sumber: r/{subreddit}
+Tajuk Hantaran Asal: {post_title}
+Teks Tambahan Hantaran: {post_selftext}
+
+Laporan Pemeriksaan Visual & OCR (384px):
+{ocr_report}
+
+Sila tulis ulasan menarik dalam Bahasa Melayu berdasarkan maklumat di atas.

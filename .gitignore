@@ -230,3 +230,4 @@ __marimo__/
 temp/
 .env.local
 key-generate/
+tools/data/Z98_core_pipeline_e2e_test/

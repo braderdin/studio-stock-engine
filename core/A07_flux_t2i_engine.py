@@ -2,7 +2,7 @@
 # ==============================================================================
 # PROJEK: STUDIO-STOCK-ENGINE - MODUL TERAS TEXT-TO-IMAGE FLUX.2 KLEIN 4B (A07)
 # LOKASI: /home/braderdin/studio-stock-engine/core/A07_flux_t2i_engine.py
-# MODEL : flux-2-klein-4b-Q4_K_M.gguf + flux2-vae.safetensors
+# MODEL : flux-2-klein-4b-Q4_K_M.gguf + flux2-vae.safetensors + Qwen3-4B-Q4_K_M.gguf
 #
 # RUJUKAN SPESIFIKASI & POLISI TANPA KUOTA (ZERO-QUOTA):
 # - Enjin Pemaparan    : Binari C++ `sd_cli` (CPU AVX2/AVX-512) atau HF Space
@@ -13,8 +13,10 @@
 #   1. `AUTO`         -> Guna `sd_cli` tempatan jika tersedia; jika tidak,
 #                        hantar muatan kerja ke FIFO Queue HF Space (`mini-engine`).
 #   2. `LOCAL_SD_CLI` -> Jalankan binari `sd_cli` secara terus pada mesin semasa.
-#   3. `HF_SPACE_API` -> Hantar tugasan ke `braderdin007/mini-engine` melalui
-#                        `gradio_client` (beratur FIFO selamat RAM 16 GB).
+#   3. `HF_SPACE_API` -> Hantar 1 argumen `payload_json` ke endpoint `/generate_flux`
+#                        pada `braderdin007/mini-engine` (respons `{"ok": True, "image_b64": ...}`).
+# - Text Encoder Wajib : `Qwen3-4B-Q4_K_M.gguf` (`--llm`) wajib disertakan bersama
+#                        `flux-2-klein-4b-Q4_K_M.gguf` & `flux2-vae.safetensors`.
 # - Stateless          : Tiada fail `.db` di dalam modul; memulangkan metadata
 #                        penuh (`output_path`, `seed`, `width`, `height`, `sha256`,
 #                        `elapsed_sec`, `backend_used`) untuk rekod `.db` engine.
@@ -96,7 +98,8 @@ class FluxKleinT2IEngine:
         sd_bin = self.vault.find_sd_cli_binary()
         flux_path = self.vault.find_local_model("diffusion_flux")
         vae_path = self.vault.find_local_model("vae_flux2")
-        local_ready = bool(sd_bin and flux_path and vae_path)
+        llm_enc_path = self.vault.find_local_model("llm_qwen3")
+        local_ready = bool(sd_bin and flux_path and vae_path and llm_enc_path)
 
         return {
             "module": "A07_flux_t2i_engine",
@@ -105,6 +108,7 @@ class FluxKleinT2IEngine:
             "sd_cli_binary": str(sd_bin) if sd_bin else None,
             "flux_model_cached": str(flux_path) if flux_path else None,
             "vae_model_cached": str(vae_path) if vae_path else None,
+            "llm_text_encoder_cached": str(llm_enc_path) if llm_enc_path else None,
             "hf_space_id": self.vault.space_id,
             "hf_token_configured": bool(self.vault.hf_token),
             "default_resolution": f"{DEFAULT_T2I_WIDTH}x{DEFAULT_T2I_HEIGHT}",
@@ -156,9 +160,18 @@ class FluxKleinT2IEngine:
                 "error": f"Model Flux2 VAE gagal dimuatkan: {vae_res.get('error')}",
             }
 
+        llm_enc_res = self.vault.ensure_model("llm_qwen3", auto_download=auto_download_models)
+        if not llm_enc_res["ok"] or not llm_enc_res.get("path"):
+            return {
+                "ok": False,
+                "backend_used": "LOCAL_SD_CLI",
+                "error": f"Text Encoder Qwen3-4B gagal dimuatkan: {llm_enc_res.get('error')}",
+            }
+
         output_path.parent.mkdir(parents=True, exist_ok=True)
         help_txt = self._get_sd_cli_help(sd_bin)
         model_flag = "--diffusion-model" if "--diffusion-model" in help_txt else "-m"
+        llm_flag = "--llm" if "--llm" in help_txt or "--diffusion-model" in help_txt else "--t5xxl"
 
         cmd: List[str] = [
             str(sd_bin),
@@ -166,6 +179,8 @@ class FluxKleinT2IEngine:
             str(flux_res["path"]),
             "--vae",
             str(vae_res["path"]),
+            llm_flag,
+            str(llm_enc_res["path"]),
             "-p",
             prompt.strip(),
             "-n",
@@ -247,17 +262,7 @@ class FluxKleinT2IEngine:
         import base64 as _b64
         t0 = time.perf_counter()
         try:
-            gc_mod: Any = importlib.import_module("gradio_client")
-            Client: Any = getattr(gc_mod, "Client")
-            import inspect as _inspect
-            _sig_params = _inspect.signature(Client.__init__).parameters
-            _tok = self.vault.hf_token or None
-            if "token" in _sig_params:
-                client = Client(self.vault.space_id, token=_tok)
-            elif "hf_token" in _sig_params:
-                client = Client(self.vault.space_id, hf_token=_tok)
-            else:
-                client = Client(self.vault.space_id)
+            client = self.vault.create_space_client()
 
             payload_json = json.dumps(
                 {

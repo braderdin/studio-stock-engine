@@ -14,6 +14,14 @@
 #   3. vae_flux2       -> flux2-vae.safetensors (~320.6 MB)
 #   4. lora_consist    -> xocialize__f2k_4B_consist_20260314.safetensors (~367.5 MB)
 #   5. upscale_esrgan  -> ximso__RealESRGAN_x4plus_anime_6B.pth (~17.9 MB)
+# - Kontrak API Space (`braderdin007/mini-engine`):
+#   * Endpoint Utama   : `/health`, `/get_health_status`, `/generate_flux`
+#                        (1 argumen `payload_json`), `/upscale_anime` (1 argumen
+#                        `payload_json`), `/unload`
+#   * Format Respons   : JSON dict `{"ok": True, "image_b64": "..."}`
+#   * Kunci Wajib I2I  : `reference_image_b64` dalam `payload_json`
+#   * gradio_client    : Guna helper `create_gradio_space_client()` (auto-kesan
+#                        parameter `token=` vs `hf_token=`)
 #
 # FUNGSI MODUL:
 # 1. Membaca `SSE_HF_TOKEN` daripada ENV (GitHub Actions / HF Space) atau
@@ -400,6 +408,47 @@ class HFVaultCacheManager:
         }
 
 
+    def create_space_client(self) -> Any:
+        """Membina gradio_client.Client serasi semua versi (token vs hf_token)."""
+        import inspect as _inspect
+        gc_mod: Any = importlib.import_module("gradio_client")
+        Client: Any = getattr(gc_mod, "Client")
+        sig_params = _inspect.signature(Client.__init__).parameters
+        tok = self.hf_token or None
+        if "token" in sig_params:
+            return Client(self.space_id, token=tok)
+        if "hf_token" in sig_params:
+            return Client(self.space_id, hf_token=tok)
+        return Client(self.space_id)
+
+    def check_space_health(self) -> Dict[str, Any]:
+        """Menyemak status kesihatan & cache 5 model pada HF Space (`mini-engine`)."""
+        try:
+            client = self.create_space_client()
+            try:
+                raw = client.predict(api_name="/health")
+            except Exception:
+                raw = client.predict(api_name="/get_health_status")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except Exception:
+                    pass
+            return {
+                "ok": True,
+                "space_id": self.space_id,
+                "telemetry": raw,
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "space_id": self.space_id,
+                "telemetry": None,
+                "error": str(exc),
+            }
+
+
 # [PENANDA FUNGSI: A06_03_SINGLETON_DAN_HELPER_IMPORT]
 _DEFAULT_VAULT_MGR: Optional[HFVaultCacheManager] = None
 
@@ -418,6 +467,16 @@ def resolve_vault_model_path(model_key: str, auto_download: bool = True) -> str:
     if not res["ok"] or not res.get("path"):
         raise RuntimeError(f"Gagal mendapatkan model '{model_key}': {res.get('error')}")
     return str(res["path"])
+
+
+def create_gradio_space_client() -> Any:
+    """Helper terus untuk membina gradio_client.Client bagi braderdin007/mini-engine."""
+    return get_vault_manager().create_space_client()
+
+
+def check_hf_space_health() -> Dict[str, Any]:
+    """Helper terus untuk menyemak status cache 5 model pada HF Space."""
+    return get_vault_manager().check_space_health()
 
 
 if __name__ == "__main__":

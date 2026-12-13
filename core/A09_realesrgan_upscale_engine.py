@@ -246,6 +246,7 @@ class RealESRGANUpscaleEngine:
                     "mode": "upscale",
                     "image_b64": in_b64,
                     "input_image_b64": in_b64,
+                    "reference_image_b64": in_b64,
                     "upscale_repeats": max(1, int(upscale_repeats)),
                     "model": "ximso__RealESRGAN_x4plus_anime_6B.pth",
                 },

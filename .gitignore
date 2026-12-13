@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+
+
+# folder repo vscode
+.archive-txt
+temp/
+.env.local
+key-generate/

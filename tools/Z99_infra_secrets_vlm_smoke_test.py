@@ -7,8 +7,9 @@ Tugas:
 1. Mengesahkan 4 kunci GitHub Secrets (REDIS_MULTI_ACCOUNTS_JSON, VECTOR_MULTI_ACCOUNTS_JSON,
    TELEGRAM_ALL_KEY_JSON, SSE_HF_TOKEN) dengan pelitupan penuh '*****' di log terminal.
 2. Ujian kesihatan ringan ke atas 10 Redis, 10 Vector, Telegram Bot/Channel & Hugging Face Hub.
-3. Mengesahkan/memuat turun model 'Qwen3.5-4B-Q4_K_M.gguf' dan 'mmproj-F16.gguf' ke dalam
-   cache seragam ~/.cache/huggingface serta menjalankan ujian inferens ringan LLM & VLM.
+3. Mengimbas semua repositori HF milik akaun berdaftar untuk mencari laluan tepat
+   'Qwen3.5-4B-Q4_K_M.gguf' dan 'mmproj-F16.gguf', menyemak semua fail dalam cache
+   ~/.cache/huggingface, serta menjalankan ujian inferens ringan LLM & VLM.
 """
 
 import base64
@@ -31,28 +32,24 @@ from rich.table import Table
 from upstash_redis import Redis
 from upstash_vector import Index
 
-# Paksa output berwarna & kemas dalam log GitHub Actions
 console = Console(force_terminal=True, width=115)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_LOCAL_FILE = PROJECT_ROOT / ".env.local"
 HF_CACHE_DIR = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")).expanduser()
 
-# Konfigurasi Seragam Model Qwen 3.5 4B + VLM Projector
-DEFAULT_HF_REPO = os.environ.get("SSE_HF_MODEL_VAULT_REPO", "braderdin007/chibi-models-vault").strip()
+PREFERRED_HF_REPO = os.environ.get("SSE_HF_MODEL_VAULT_REPO", "braderdin007/chibi-models-vault").strip()
 LLM_MODEL_FILENAME = os.environ.get("SSE_LLM_MODEL_FILE", "Qwen3.5-4B-Q4_K_M.gguf").strip()
 VLM_PROJ_FILENAME = os.environ.get("SSE_VLM_PROJ_FILE", "mmproj-F16.gguf").strip()
 
 
 def mask_val(value: Optional[str]) -> str:
-    """Sentiasa menyorok nilai sebenar rahsia sebagai *****."""
     if not value or not str(value).strip():
         return "KOSONG (TIADA)"
     return "*****"
 
 
 def load_secret_value(secret_name: str, local_env: Dict[str, str]) -> Tuple[str, str]:
-    """Membaca rahsia daripada GitHub Actions Env dahulu, atau .env.local jika ujian tempatan."""
     env_val = os.environ.get(secret_name, "").strip()
     if env_val:
         return env_val, "GitHub Actions Secret"
@@ -63,7 +60,6 @@ def load_secret_value(secret_name: str, local_env: Dict[str, str]) -> Tuple[str,
 
 
 def find_cached_file(filename: str) -> Optional[Path]:
-    """Mencari fail model sedia ada di dalam ~/.cache/huggingface."""
     if not HF_CACHE_DIR.exists():
         return None
     for candidate in HF_CACHE_DIR.rglob(filename):
@@ -72,8 +68,25 @@ def find_cached_file(filename: str) -> Optional[Path]:
     return None
 
 
+def scan_all_cached_models() -> List[Tuple[str, float, str]]:
+    """Menyenaraikan semua fail model (> 1 MB) yang wujud di dalam ~/.cache/huggingface."""
+    found: List[Tuple[str, float, str]] = []
+    if not HF_CACHE_DIR.exists():
+        return found
+    exts = {".gguf", ".safetensors", ".pth", ".bin", ".onnx"}
+    seen_real = set()
+    for p in HF_CACHE_DIR.rglob("*"):
+        if p.is_file() and p.suffix.lower() in exts and p.stat().st_size > 1024 * 1024:
+            real_p = str(p.resolve())
+            if real_p in seen_real:
+                continue
+            seen_real.add(real_p)
+            size_mb = p.stat().st_size / (1024 * 1024)
+            found.append((p.name, size_mb, str(p)))
+    return sorted(found, key=lambda x: x[0].lower())
+
+
 def test_redis_accounts(accounts: List[Dict[str, Any]]) -> Tuple[int, int, str]:
-    """Ujian ringan PING untuk semua akaun Redis tanpa memaparkan URL/Token."""
     if not accounts:
         return 0, 0, "Senarai akaun Redis kosong"
     ok_count = 0
@@ -105,7 +118,6 @@ def test_redis_accounts(accounts: List[Dict[str, Any]]) -> Tuple[int, int, str]:
 
 
 def test_vector_accounts(accounts: List[Dict[str, Any]]) -> Tuple[int, int, str]:
-    """Ujian ringan info() untuk semua akaun Vector tanpa menggunakan kuota embedding."""
     if not accounts:
         return 0, 0, "Senarai akaun Vector kosong"
     ok_count = 0
@@ -134,7 +146,6 @@ def test_vector_accounts(accounts: List[Dict[str, Any]]) -> Tuple[int, int, str]
 
 
 def test_telegram_bundle(tg_bundle: Dict[str, Any]) -> Tuple[bool, str]:
-    """Ujian ringan getMe & getChat untuk Bot + Private Channel simpanan (read-only)."""
     bot_cfg = tg_bundle.get("bot", {})
     channels_cfg = tg_bundle.get("channels", {})
     bot_token = str(bot_cfg.get("bot_token", "")).strip()
@@ -161,8 +172,49 @@ def test_telegram_bundle(tg_bundle: Dict[str, Any]) -> Tuple[bool, str]:
         return False, f"Ralat sambungan Telegram: {type(exc).__name__}"
 
 
+def locate_model_in_hf_repos(
+    api: HfApi, hf_user: str, target_filenames: List[str]
+) -> Tuple[Dict[str, Tuple[str, str]], List[str]]:
+    """
+    Mengimbas repo pilihan dahulu, diikuti semua repo milik akaun hf_user,
+    untuk mencari laluan tepat (repo_id, repo_filepath) bagi setiap fail target.
+    """
+    candidate_repos: List[str] = []
+    if PREFERRED_HF_REPO:
+        candidate_repos.append(PREFERRED_HF_REPO)
+
+    try:
+        for m in api.list_models(author=hf_user):
+            if m.id and m.id not in candidate_repos:
+                candidate_repos.append(m.id)
+    except Exception:
+        pass
+
+    located: Dict[str, Tuple[str, str]] = {}
+    all_gguf_seen: List[str] = []
+    targets_lower = {t.lower(): t for t in target_filenames}
+
+    for repo_id in candidate_repos:
+        if len(located) == len(target_filenames):
+            break
+        try:
+            files = api.list_repo_files(repo_id=repo_id)
+        except Exception:
+            continue
+
+        for fpath in files:
+            base = Path(fpath).name
+            if base.lower().endswith(".gguf"):
+                all_gguf_seen.append(f"{repo_id}/{fpath}")
+            if base.lower() in targets_lower:
+                orig_target = targets_lower[base.lower()]
+                if orig_target not in located:
+                    located[orig_target] = (repo_id, fpath)
+
+    return located, all_gguf_seen
+
+
 def test_hf_token_and_models(hf_token: str) -> Tuple[bool, str, Optional[Path], Optional[Path]]:
-    """Mengesahkan SSE_HF_TOKEN serta memastikan kedua-dua model wujud dalam cache HF."""
     if not hf_token:
         return False, "SSE_HF_TOKEN kosong", None, None
 
@@ -173,19 +225,47 @@ def test_hf_token_and_models(hf_token: str) -> Tuple[bool, str, Optional[Path], 
     except Exception as exc:
         return False, f"Pengesahan SSE_HF_TOKEN gagal ({type(exc).__name__})", None, None
 
+    target_files = [LLM_MODEL_FILENAME, VLM_PROJ_FILENAME]
     resolved_paths: Dict[str, Path] = {}
-    for fname in (LLM_MODEL_FILENAME, VLM_PROJ_FILENAME):
+    missing_from_cache: List[str] = []
+
+    for fname in target_files:
         cached = find_cached_file(fname)
         if cached is not None:
             size_mb = cached.stat().st_size / (1024 * 1024)
-            console.print(f"  [green]✔ Cache Hit:[/green] [bold]{fname}[/bold] ({size_mb:.1f} MB) -> {cached}")
+            console.print(f"  [green]✔ Cache Hit:[/green] [bold]{fname}[/bold] ({size_mb:.1f} MB)")
             resolved_paths[fname] = cached
         else:
-            console.print(f"  [yellow]⬇ Cache Miss:[/yellow] Memuat turun [bold]{fname}[/bold] daripada [cyan]{DEFAULT_HF_REPO}[/cyan]...")
+            missing_from_cache.append(fname)
+
+    if missing_from_cache:
+        console.print(
+            f"  [cyan]🔎 Mengimbas repositori Hugging Face milik '{hf_user}' untuk {missing_from_cache}...[/cyan]"
+        )
+        located_map, all_gguf_seen = locate_model_in_hf_repos(api, hf_user, missing_from_cache)
+
+        for fname in missing_from_cache:
+            if fname not in located_map:
+                sample_list = ", ".join(all_gguf_seen[:8]) if all_gguf_seen else "Tiada fail .gguf ditemui"
+                console.print(
+                    f"  [bold red]✘ Fail '{fname}' tidak ditemui dalam mana-mana repo '{hf_user}'.[/bold red]\n"
+                    f"  [dim]Fail .gguf yang wujud dalam repo anda: {sample_list}[/dim]"
+                )
+                return (
+                    False,
+                    f"Fail '{fname}' tiada dalam repo HF '{hf_user}'",
+                    resolved_paths.get(LLM_MODEL_FILENAME),
+                    resolved_paths.get(VLM_PROJ_FILENAME),
+                )
+
+            repo_id, repo_filepath = located_map[fname]
+            console.print(
+                f"  [yellow]⬇ Muat Turun:[/yellow] [bold]{repo_filepath}[/bold] daripada [cyan]{repo_id}[/cyan]..."
+            )
             downloaded = Path(
                 hf_hub_download(
-                    repo_id=DEFAULT_HF_REPO,
-                    filename=fname,
+                    repo_id=repo_id,
+                    filename=repo_filepath,
                     token=hf_token,
                     cache_dir=str(HF_CACHE_DIR),
                 )
@@ -203,7 +283,6 @@ def test_hf_token_and_models(hf_token: str) -> Tuple[bool, str, Optional[Path], 
 
 
 def build_tiny_test_image_data_uri() -> str:
-    """Membina imej ujian kecil 128x128 dalam memori untuk semakan VLM mmproj-F16.gguf."""
     img = Image.new("RGB", (128, 128), color=(30, 144, 255))
     draw = ImageDraw.Draw(img)
     draw.rectangle([24, 24, 104, 104], fill=(255, 215, 0))
@@ -214,7 +293,6 @@ def build_tiny_test_image_data_uri() -> str:
 
 
 def run_lightweight_model_smoke_test(llm_path: Path, mmproj_path: Path) -> List[Tuple[str, str, str]]:
-    """Menjalankan ujian muatan & inferens pantas (max_tokens=12) untuk LLM + VLM."""
     from llama_cpp import Llama
     import llama_cpp.llama_chat_format as chat_fmt
 
@@ -250,6 +328,7 @@ def run_lightweight_model_smoke_test(llm_path: Path, mmproj_path: Path) -> List[
     t1 = time.perf_counter()
     handler_cls = None
     for candidate_name in (
+        "Qwen35VLChatHandler",
         "Qwen3VLChatHandler",
         "Qwen25VLChatHandler",
         "Llava16ChatHandler",
@@ -340,7 +419,6 @@ def main() -> None:
         console.print("[bold red]❌ Ralat: Sebahagian kunci GitHub Secrets tiada atau kosong.[/bold red]")
         sys.exit(1)
 
-    # Parse JSON Secrets dengan selamat
     try:
         redis_list = json.loads(secrets_raw["REDIS_MULTI_ACCOUNTS_JSON"])
         vector_list = json.loads(secrets_raw["VECTOR_MULTI_ACCOUNTS_JSON"])
@@ -351,12 +429,27 @@ def main() -> None:
 
     hf_token = secrets_raw["SSE_HF_TOKEN"]
 
-    # Jalankan ujian infrastruktur ringan
     console.print("\n[bold cyan]▶ Menguji Sambungan Infrastruktur & Cache Model Hugging Face...[/bold cyan]")
     r_ok, r_tot, r_note = test_redis_accounts(redis_list)
     v_ok, v_tot, v_note = test_vector_accounts(vector_list)
     tg_ok, tg_note = test_telegram_bundle(telegram_obj)
     hf_ok, hf_note, llm_path, mmproj_path = test_hf_token_and_models(hf_token)
+
+    # Audit semua fail model yang kini wujud di dalam ~/.cache/huggingface
+    cached_models = scan_all_cached_models()
+    if cached_models:
+        tbl_cache = Table(
+            title=f"Audit Semua Model dalam Cache HF ({len(cached_models)} Fail)",
+            box=box.ROUNDED,
+            header_style="bold yellow",
+        )
+        tbl_cache.add_column("Nama Fail Model", style="bold white")
+        tbl_cache.add_column("Saiz (MB)", justify="right", style="cyan")
+        tbl_cache.add_column("Status", justify="center")
+        for m_file, m_mb, _ in cached_models:
+            tbl_cache.add_row(m_file, f"{m_mb:.1f} MB", "[bold green]CACHED[/bold green]")
+        console.print()
+        console.print(tbl_cache)
 
     infra_ok = (r_ok == r_tot > 0) and (v_ok == v_tot > 0) and tg_ok and hf_ok and llm_path and mmproj_path
 
@@ -369,7 +462,6 @@ def main() -> None:
             infra_ok = False
             model_rows.append(("LLM + VLM Smoke Test", "FAIL", f"{type(exc).__name__}: {str(exc)[:80]}"))
 
-    # Jadual Ringkasan Keseluruhan
     tbl_summary = Table(title="2. Ringkasan Kesiapsiagaan Enjin (Z99 Smoke Test)", box=box.ROUNDED, header_style="bold green")
     tbl_summary.add_column("Komponen Sistem", style="bold white")
     tbl_summary.add_column("Status", justify="center")

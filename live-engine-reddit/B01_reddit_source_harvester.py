@@ -584,6 +584,16 @@ def extract_full_vlm_ocr(image_url: str, instruction_en: str) -> str:
         tmp_path.write_bytes(data)
 
         a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
+        direct_vlm = getattr(a05_mod, "vlm_ocr_single_image", None)
+        if callable(direct_vlm):
+            res = direct_vlm(
+                image_source=str(tmp_path),
+                image_index=1,
+                lang="EN",
+                topic_hint=f"Fine art landscape and scenic composition: {source_title}",
+                auto_unload=True,
+            )
+            return _extract_vlm_dict_text(res)
         targets: List[Any] = [a05_mod]
         for attr in dir(a05_mod):
             val = getattr(a05_mod, attr)

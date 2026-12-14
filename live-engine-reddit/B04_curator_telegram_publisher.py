@@ -449,6 +449,14 @@ class TelegramArchiveBridge:
 
 
 def _detect_upstash_shard_label(mgr: Any, env_var_name: str, key_hint: str, fallback_label: str) -> str:
+    get_acct = getattr(mgr, "get_shard_account", None)
+    if callable(get_acct):
+        try:
+            info = get_acct(key_hint or "default")
+            if isinstance(info, dict) and info.get("shard_label"):
+                return str(info["shard_label"])
+        except Exception:
+            pass
     for attr in ("active_account", "current_account", "account_name", "shard_name"):
         val = getattr(mgr, attr, None)
         if isinstance(val, str) and val.strip():
@@ -531,6 +539,15 @@ class RedisMetadataIndexBridge:
     def save_compact_asset_index(self, redis_key: str, compact_payload: Dict[str, Any]) -> Tuple[bool, str]:
         acct = self.detect_account_label(redis_key)
         encoded = json.dumps(compact_payload, ensure_ascii=False, separators=(",", ":"))
+        set_val_fn = getattr(self.mgr, "set_value", None)
+        if callable(set_val_fn):
+            try:
+                res = set_val_fn(key=redis_key, value=compact_payload, ttl_seconds=15552000)
+                if isinstance(res, dict) and res.get("ok"):
+                    lbl = str(res.get("shard_label") or res.get("account_alias") or acct)
+                    return True, lbl
+            except Exception:
+                pass
         candidate_names = ["set_json", "set_key", "set", "set_with_ttl", "setex", "put_json", "save_json"]
         for attr in dir(self.mgr):
             if not attr.startswith("_") and any(k in attr.lower() for k in ("set", "put", "save", "write")):
@@ -664,6 +681,24 @@ def curate_and_publish_asset(
         a02_mod: Any = importlib.import_module("core.A02_vector_shard_manager")
         vec_mgr: Any = a02_mod.get_vector_manager() if hasattr(a02_mod, "get_vector_manager") else a02_mod
         vec_account_used = _detect_upstash_shard_label(vec_mgr, "VECTOR_MULTI_ACCOUNTS_JSON", vec_doc_id, "upstash_vector_default")
+        upsert_rec_fn = getattr(vec_mgr, "upsert_record", None)
+        if callable(upsert_rec_fn):
+            res_v = upsert_rec_fn(
+                record_id=vec_doc_id,
+                data_text=f"{curation['title_en']} | {curation['hashtags_en']}",
+                metadata={
+                    "asset_id": asset_id,
+                    "title_en": curation["title_en"],
+                    "art_medium_style": asset_info.get("art_medium_style", ""),
+                    "aspect_ratio": asset_info.get("aspect_ratio", ""),
+                    "theme_summary": f"{curation['title_en']} | {curation['hashtags_en']}",
+                    "namespace": vec_ns,
+                    "expires_at_utc": vec_expires,
+                },
+                namespace=vec_ns,
+            )
+            if isinstance(res_v, dict) and res_v.get("shard_label"):
+                vec_account_used = str(res_v["shard_label"])
         upsert_fn = getattr(vec_mgr, "upsert_text", None) or getattr(vec_mgr, "upsert", None)
         if callable(upsert_fn):
             try:

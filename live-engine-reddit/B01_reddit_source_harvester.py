@@ -18,7 +18,9 @@ import argparse
 import hashlib
 import html
 import importlib
+import inspect
 import json
+import xml.etree.ElementTree as ET
 import os
 import random
 import re
@@ -217,21 +219,44 @@ class RedisDedupBridge:
                 pass
         return "upstash_redis_default"
 
+    def _call_mgr_dynamic(self, fn: Any, kwargs_pool: Dict[str, Any], positional_args: Tuple[Any, ...]) -> Tuple[bool, Any]:
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return True, fn(**kwargs_pool)
+            filtered = {k: v for k, v in kwargs_pool.items() if k in params}
+            if filtered:
+                return True, fn(**filtered)
+        except Exception:
+            pass
+        try:
+            return True, fn(*positional_args)
+        except Exception:
+            return False, None
+
     def is_source_seen(self, redis_key: str) -> bool:
-        for fn_name in ("exists", "key_exists", "has_key"):
+        # Hanya semak kaedah bacaan nilai/kewujudan kunci sebenar (elak get_shard / get_account)
+        exact_names = ("exists", "key_exists", "has_key", "is_duplicate", "check_dedup", "get_json", "get", "read_json")
+        for fn_name in exact_names:
             fn = getattr(self.mgr, fn_name, None)
-            if callable(fn):
-                try:
-                    res = fn(redis_key)
-                    return bool(res)
-                except Exception:
-                    pass
-        get_fn = getattr(self.mgr, "get", None) or getattr(self.mgr, "get_json", None)
-        if callable(get_fn):
-            try:
-                return get_fn(redis_key) is not None
-            except Exception:
-                pass
+            if not callable(fn):
+                continue
+            ok, res = self._call_mgr_dynamic(
+                fn,
+                {"key": redis_key, "redis_key": redis_key, "dedup_key": redis_key},
+                (redis_key,),
+            )
+            if not ok or res is None:
+                continue
+            if isinstance(res, bool):
+                return res
+            if isinstance(res, (int, float)):
+                return res > 0
+            if isinstance(res, dict) and ("post_id" in res or "used_at_utc" in res or "value" in res):
+                return True
+            if isinstance(res, str) and res.strip() and not res.startswith("shard_") and "upstash.io" not in res:
+                return True
         return False
 
     def mark_source_used(self, redis_key: str, metadata: Dict[str, Any], ttl_days: int = 180) -> Tuple[bool, str]:
@@ -239,26 +264,36 @@ class RedisDedupBridge:
         payload_str = json.dumps(metadata, ensure_ascii=False)
         acct_used = self.detect_active_account_label(redis_key)
 
-        for fn_name in ("set_with_ttl", "setex", "set_key", "set"):
+        candidate_names = ["set_with_ttl", "setex", "set_json", "set_key", "set", "mark_seen", "record_dedup"]
+        for attr in dir(self.mgr):
+            if not attr.startswith("_") and any(k in attr.lower() for k in ("set", "put", "save", "write", "mark", "dedup")):
+                if attr not in candidate_names:
+                    candidate_names.append(attr)
+
+        for fn_name in candidate_names:
             fn = getattr(self.mgr, fn_name, None)
             if not callable(fn):
                 continue
-            try:
-                if fn_name == "setex":
-                    fn(redis_key, ttl_sec, payload_str)
-                elif fn_name == "set_with_ttl":
-                    fn(redis_key, payload_str, ttl_sec)
-                else:
-                    try:
-                        fn(redis_key, payload_str, ex=ttl_sec)
-                    except TypeError:
-                        try:
-                            fn(redis_key, payload_str, ttl=ttl_sec)
-                        except TypeError:
-                            fn(redis_key, payload_str)
-                return True, acct_used
-            except Exception:
-                continue
+            kw_pool = {
+                "key": redis_key,
+                "redis_key": redis_key,
+                "value": payload_str,
+                "data": metadata,
+                "payload": payload_str,
+                "ttl": ttl_sec,
+                "ttl_sec": ttl_sec,
+                "ttl_seconds": ttl_sec,
+                "ex": ttl_sec,
+            }
+            pos_variants = [
+                (redis_key, payload_str, ttl_sec),
+                (redis_key, ttl_sec, payload_str),
+                (redis_key, payload_str),
+            ]
+            for pos in pos_variants:
+                ok, res = self._call_mgr_dynamic(fn, kw_pool, pos)
+                if ok and res is not False:
+                    return True, acct_used
         return False, acct_used
 
 
@@ -278,6 +313,54 @@ def _http_get_json(url: str, timeout: int = 18) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _fetch_subreddit_rss_fallback(subreddit: str, limit: int = 12) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    rss_url = f"https://www.reddit.com/r/{subreddit}/hot.rss?limit={limit}"
+    req = urllib.request.Request(
+        rss_url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/atom+xml, application/xml, text/xml"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            xml_raw = resp.read().decode("utf-8", errors="replace")
+        root = ET.fromstring(xml_raw)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        for entry in root.findall("atom:entry", ns)[:limit]:
+            title_el = entry.find("atom:title", ns)
+            link_el = entry.find("atom:link", ns)
+            id_el = entry.find("atom:id", ns)
+            content_el = entry.find("atom:content", ns)
+            title = _clean_html_text(title_el.text if title_el is not None and title_el.text else "")
+            link = str(link_el.attrib.get("href", "") if link_el is not None else "").strip()
+            raw_id = str(id_el.text if id_el is not None and id_el.text else link).strip()
+            content_html = content_el.text if content_el is not None and content_el.text else ""
+            if not title or not link:
+                continue
+            img_match = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', content_html, flags=re.IGNORECASE)
+            if not img_match:
+                img_match = re.search(r'href=["\'](https://i\.redd\.it/[^"\']+|https://preview\.redd\.it/[^"\']+)["\']', content_html)
+            image_url = html.unescape(img_match.group(1)) if img_match else ""
+            body_txt = _clean_html_text(content_html)
+            post_slug = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()[:10]
+            items.append(
+                {
+                    "platform": "reddit_rss",
+                    "subreddit_or_feed": f"r/{subreddit}",
+                    "external_post_id": f"reddit_{post_slug}",
+                    "source_url": link,
+                    "title": title,
+                    "raw_text": (
+                        f"Subreddit: r/{subreddit}. Title: {title}. Notes: {body_txt or title}. "
+                        f"Visual Theme: scenic oil painting, atmospheric nature landscape, fine brushwork."
+                    ),
+                    "image_url": image_url,
+                }
+            )
+    except Exception:
+        pass
+    return items
+
+
 def _fetch_subreddit_posts(subreddit: str, limit: int = 12) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     sort_mode = random.choice(["hot", "top"])
@@ -285,7 +368,7 @@ def _fetch_subreddit_posts(subreddit: str, limit: int = 12) -> List[Dict[str, An
     url = f"https://www.reddit.com/r/{subreddit}/{sort_mode}.json?limit={limit}&t={time_filter}&raw_json=1"
     data = _http_get_json(url)
     if not data or "data" not in data:
-        return items
+        return _fetch_subreddit_rss_fallback(subreddit, limit=limit)
 
     for child in data.get("data", {}).get("children", []):
         post = child.get("data", {})
@@ -342,7 +425,7 @@ def _fetch_artic_landscapes(limit: int = 12) -> List[Dict[str, Any]]:
             "dramatic sky valley oil painting",
         ]
     )
-    page_num = random.randint(1, 5)
+    page_num = random.randint(1, 30)
     encoded_q = urllib.parse.quote(query_term)
     url = (
         f"https://api.artic.edu/api/v1/artworks/search?q={encoded_q}&page={page_num}&limit={limit}"
@@ -357,6 +440,8 @@ def _fetch_artic_landscapes(limit: int = 12) -> List[Dict[str, Any]]:
         art_id = str(art.get("id", "")).strip()
         title = str(art.get("title", "")).strip()
         if not art_id or not title:
+            continue
+        if any(w in title.lower() for w in ("portrait", "self-portrait", "bust of", "head of", "nude", "figure study")):
             continue
         medium = str(art.get("medium_display") or "Oil on canvas").strip()
         desc = _clean_html_text(str(art.get("description") or art.get("short_description") or ""))
@@ -393,9 +478,16 @@ def _fetch_wikimedia_landscapes(limit: int = 12) -> List[Dict[str, Any]]:
             "Category:Oil_paintings_of_lakes",
         ]
     )
+    search_q = random.choice([
+        "filetype:bitmap oil painting waterfall landscape",
+        "filetype:bitmap oil painting mountain lake forest",
+        "filetype:bitmap oil painting river valley sunset",
+        "filetype:bitmap watercolor landscape hills stream",
+    ])
+    offset_val = random.randint(0, 180)
     url = (
-        "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers"
-        f"&gcmtitle={urllib.parse.quote(cat)}&gcmtype=file&gcmlimit={limit}"
+        "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+        f"&gsrsearch={urllib.parse.quote(search_q)}&gsrnamespace=6&gsrlimit={limit}&gsroffset={offset_val}"
         "&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=640&format=json"
     )
     data = _http_get_json(url)
@@ -465,28 +557,71 @@ def extract_full_vlm_ocr(image_url: str, instruction_en: str) -> str:
             return ""
         tmp_path.write_bytes(data)
 
-        a05_mod = importlib.import_module("core.A05_vlm_ocr_engine")
-        vlm_getter = next(
-            (getattr(a05_mod, a) for a in dir(a05_mod) if a.startswith("get_") and callable(getattr(a05_mod, a))),
-            None,
-        )
-        vlm: Any = vlm_getter() if callable(vlm_getter) else getattr(a05_mod, "a05_vlm_ocr", a05_mod)
+        a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
+        targets: List[Any] = [a05_mod]
+        for attr in dir(a05_mod):
+            val = getattr(a05_mod, attr)
+            if attr.startswith("get_") and callable(val):
+                try:
+                    targets.insert(0, val())
+                except Exception:
+                    pass
+            elif isinstance(val, type) and getattr(val, "__module__", "") == a05_mod.__name__:
+                try:
+                    targets.append(val())
+                except Exception:
+                    pass
+
+        vlm_obj: Any = targets[0]
+        vlm_fn: Optional[Any] = None
+        preferred_names = ("analyze_image", "describe_image", "ocr_image", "infer_image", "extract_text", "inspect_image", "run_vlm", "caption_image")
+        for tgt in targets:
+            for m in preferred_names:
+                fn = getattr(tgt, m, None)
+                if callable(fn):
+                    vlm_obj, vlm_fn = tgt, fn
+                    break
+            if vlm_fn is not None:
+                break
+        if vlm_fn is None:
+            for tgt in targets:
+                for attr in dir(tgt):
+                    if attr.startswith("_") or attr.startswith("get_") or attr == "unload":
+                        continue
+                    fn = getattr(tgt, attr, None)
+                    if callable(fn) and any(k in attr.lower() for k in ("vlm", "ocr", "analy", "describ", "inspect", "caption", "extract", "infer")):
+                        vlm_obj, vlm_fn = tgt, fn
+                        break
+                if vlm_fn is not None:
+                    break
+
+        if not callable(vlm_fn):
+            return ""
         try:
-            vlm_fn = next(
-                (getattr(vlm, m) for m in ("analyze_image", "describe_image", "ocr_image", "infer_image") if hasattr(vlm, m)),
-                None,
-            )
-            if not callable(vlm_fn):
-                return ""
-            res = vlm_fn(
-                image_path=str(tmp_path),
-                prompt=instruction_en,
-                auto_unload=True,
-            )
+            kw_all = {
+                "image_path": str(tmp_path),
+                "img_path": str(tmp_path),
+                "path": str(tmp_path),
+                "image": str(tmp_path),
+                "prompt": instruction_en,
+                "question": instruction_en,
+                "instruction": instruction_en,
+                "auto_unload": True,
+            }
+            try:
+                sig = inspect.signature(vlm_fn)
+                params = sig.parameters
+                if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                    res = vlm_fn(**kw_all)
+                else:
+                    filtered = {k: v for k, v in kw_all.items() if k in params}
+                    res = vlm_fn(**filtered) if filtered else vlm_fn(str(tmp_path), instruction_en)
+            except Exception:
+                res = vlm_fn(str(tmp_path), instruction_en)
             # PENTING: Teks OCR/VLM TIDAK DIPOTONG langsung (100% penuh)
             return _extract_vlm_dict_text(res)
         finally:
-            unload_fn = getattr(vlm, "unload", None)
+            unload_fn = getattr(vlm_obj, "unload", None)
             if callable(unload_fn):
                 unload_fn()
     except Exception:

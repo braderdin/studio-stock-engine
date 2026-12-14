@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import inspect
 import json
 import random
 import re
@@ -175,14 +176,25 @@ class VectorCreativePulseBridge:
     """Pengayaan kreativiti bergulir 5 hari via Upstash Vector (`core.A02`) — BUKAN penapis."""
 
     def __init__(self) -> None:
-        a02_mod = importlib.import_module("core.A02_vector_shard_manager")
+        a02_mod: Any = importlib.import_module("core.A02_vector_shard_manager")
         self.mgr: Any = self._resolve_manager(a02_mod)
 
     @staticmethod
     def _resolve_manager(mod: Any) -> Any:
         for attr in dir(mod):
-            if attr.startswith("get_") and callable(getattr(mod, attr)):
-                return getattr(mod, attr)()
+            val = getattr(mod, attr)
+            if attr.startswith("get_") and callable(val):
+                try:
+                    return val()
+                except Exception:
+                    pass
+        for attr in dir(mod):
+            val = getattr(mod, attr)
+            if isinstance(val, type) and getattr(val, "__module__", "") == mod.__name__:
+                try:
+                    return val()
+                except Exception:
+                    pass
         for attr in dir(mod):
             val = getattr(mod, attr)
             if not attr.startswith("_") and not isinstance(val, type) and hasattr(val, "__dict__"):
@@ -261,21 +273,44 @@ class VectorCreativePulseBridge:
             "namespace": VECTOR_NAMESPACE,
             "expires_at_utc": expires_at,
         }
-        for fn_name in ("upsert_text", "upsert", "add_text", "index_document"):
+        candidate_names = ["upsert_text", "upsert", "add_text", "index_document", "upsert_vector", "store_text"]
+        for attr in dir(self.mgr):
+            if not attr.startswith("_") and any(k in attr.lower() for k in ("upsert", "add", "insert", "index", "store")):
+                if attr not in candidate_names:
+                    candidate_names.append(attr)
+
+        kw_pool = {
+            "doc_id": doc_id,
+            "id": doc_id,
+            "vector_id": doc_id,
+            "text": theme_summary,
+            "data": theme_summary,
+            "content": theme_summary,
+            "metadata": full_meta,
+            "meta": full_meta,
+            "namespace": VECTOR_NAMESPACE,
+        }
+        for fn_name in candidate_names:
             fn = getattr(self.mgr, fn_name, None)
             if not callable(fn):
                 continue
             try:
-                try:
-                    fn(doc_id=doc_id, text=theme_summary, metadata=full_meta, namespace=VECTOR_NAMESPACE)
-                except TypeError:
-                    try:
-                        fn(id=doc_id, data=theme_summary, metadata=full_meta, namespace=VECTOR_NAMESPACE)
-                    except TypeError:
-                        fn(doc_id, theme_summary, full_meta)
-                return True, expires_at
+                sig = inspect.signature(fn)
+                params = sig.parameters
+                if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                    res = fn(**kw_pool)
+                else:
+                    filtered = {k: v for k, v in kw_pool.items() if k in params}
+                    res = fn(**filtered) if filtered else fn(doc_id, theme_summary, full_meta)
+                if res is not False:
+                    return True, expires_at
             except Exception:
-                continue
+                try:
+                    res = fn(doc_id, theme_summary, full_meta)
+                    if res is not False:
+                        return True, expires_at
+                except Exception:
+                    continue
         return False, expires_at
 
 
@@ -335,11 +370,12 @@ def _build_fallback_prompt_item(
     medium, lora_key = CREATIVE_MEDIUM_SEEDS[idx % len(CREATIVE_MEDIUM_SEEDS)]
     light_mood = LIGHTING_WEATHER_SEEDS[(idx + random.randint(0, 4)) % len(LIGHTING_WEATHER_SEEDS)]
     scenic_subj = SCENIC_SUBJECT_SEEDS[(idx + random.randint(0, 4)) % len(SCENIC_SUBJECT_SEEDS)]
-    src_hint = re.sub(r"[^A-Za-z0-9\s,.-]", "", source_item.get("raw_excerpt_1400", "")[:140]).strip()
+    raw_clean = re.sub(r"(Art Institute Curated Work:|Medium:.*|Origin:.*|Curatorial Description:)", "", source_item.get("raw_excerpt_1400", ""))
+    src_hint = re.sub(r"[^A-Za-z0-9\s,.-]", "", raw_clean[:120]).strip()
 
     prompt_en = (
         f"{medium}, depicting a {scenic_subj} under {light_mood}. "
-        f"Inspired by the serene atmosphere of {src_hint or 'highland wilderness'}, rendered with rich layered "
+        f"Inspired by {src_hint or 'untamed highland wilderness'}, rendered with rich layered "
         f"pigments, expressive palette-knife texture, luminous atmospheric depth, and natural reflections across "
         f"still water and mossy rock formations, completely devoid of human figures."
     )
@@ -401,7 +437,7 @@ def synthesize_english_prompts(
     llm = a04_mod.get_llm_engine()
 
     synthesized_items: List[Dict[str, Any]] = []
-    sub_batch_size = 3  # 3 prompt per panggilan supaya 6,000 token thinking tidak pernah terputus
+    sub_batch_size = 5  # 5 prompt per panggilan untuk mengurangkan kitaran thinking LLM
 
     try:
         num_chunks = (batch_count + sub_batch_size - 1) // sub_batch_size

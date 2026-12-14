@@ -1,0 +1,31 @@
+# ==============================================================================
+# B03 ASPECT RATIO, DIFFUSION & 4X UPSCALE QUALITY PROFILES (100% ENGLISH)
+# ==============================================================================
+# Format:
+#   DEFAULT_BACKEND = HF_SPACE_API (Zero-Quota CPU Space) or LOCAL_CPU
+#   FLUX_STEPS = 4
+#   FLUX_CFG_SCALE = 1.0
+#   LORA_WEIGHT = 0.85
+#   UPSCALE_FACTOR = 4
+#   TARGET_DPI = 300
+#   GEMINI_PREVIEW_MAX_SIDE = 1280
+#   GEMINI_PREVIEW_QUALITY = 82
+#   RATIO|<ratio> = <flux_w>x<flux_h>|<target_w>x<target_h>|<target_mp>|<label>
+# ==============================================================================
+
+DEFAULT_BACKEND=HF_SPACE_API
+FLUX_STEPS=4
+FLUX_CFG_SCALE=1.0
+LORA_WEIGHT=0.85
+UPSCALE_FACTOR=4
+TARGET_DPI=300
+GEMINI_PREVIEW_MAX_SIDE=1280
+GEMINI_PREVIEW_QUALITY=82
+
+RATIO|16:9=640x368|3200x1800|5.76|Widescreen Desktop & Banner
+RATIO|9:16=368x640|1800x3200|5.76|Vertical Mobile & Tall Poster
+RATIO|3:2=624x416|3000x2000|6.00|Classic DSLR Stock Landscape
+RATIO|2:3=416x624|2000x3000|6.00|Fine Art Vertical Print & Cover
+RATIO|4:3=576x432|2880x2160|6.22|Traditional Gallery Canvas
+RATIO|3:4=432x576|2160x2880|6.22|Editorial Portrait Canvas
+RATIO|1:1=512x512|2560x2560|6.55|Square Gallery Tile & Album Art

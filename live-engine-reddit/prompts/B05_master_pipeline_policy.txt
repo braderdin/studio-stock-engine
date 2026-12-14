@@ -1,0 +1,22 @@
+# ==============================================================================
+# B05 MASTER ENGINE ORCHESTRATION & DATABASE SHARDING POLICY (100% ENGLISH)
+# ==============================================================================
+# Format:
+#   DEFAULT_BATCH_COUNT = 10 (adjustable 10-20 via CLI or GitHub Actions input)
+#   MIN_BATCH_COUNT = 1
+#   MAX_BATCH_COUNT = 20
+#   LLM_THINKING_TOKENS = 6000 (range 5000-6500)
+#   MAX_DB_SIZE_MB = 30.0 (auto-split into _001.db, _002.db, ... at 30 MB)
+#   MAX_RUNNER_MINUTES = 36 (graceful checkpoint exit before CI timeout)
+#   CLEANUP_MASTER_AFTER_UPLOAD = true (keeps temp/ lean after Telegram archive)
+# ==============================================================================
+
+DEFAULT_BATCH_COUNT=10
+MIN_BATCH_COUNT=1
+MAX_BATCH_COUNT=20
+LLM_THINKING_TOKENS=6000
+MAX_DB_SIZE_MB=30.0
+MAX_RUNNER_MINUTES=36
+CLEANUP_MASTER_AFTER_UPLOAD=true
+MANIFEST_FILENAME=B05_active_manifest.json
+DB_FILE_PREFIX=B05_reddit_archive

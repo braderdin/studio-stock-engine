@@ -1,0 +1,164 @@
+name: "B05 - Live Reddit Scenic Art Production (4x Daily MYT)"
+
+"on":
+  schedule:
+    # Waktu Malaysia (MYT = UTC+8) pada minit ke-5:
+    # 12:05 AM MYT (00:05 MYT) -> 16:05 UTC
+    - cron: "5 16 * * *"
+    # 03:05 AM MYT (03:05 MYT) -> 19:05 UTC
+    - cron: "5 19 * * *"
+    # 06:05 AM MYT (06:05 MYT) -> 22:05 UTC
+    - cron: "5 22 * * *"
+    # 12:05 PM MYT (12:05 MYT) -> 04:05 UTC
+    - cron: "5 4 * * *"
+  workflow_dispatch:
+    inputs:
+      batch_count:
+        description: "Bilangan gambar T2I per run (boleh laras 10 - 20)"
+        required: false
+        default: "10"
+        type: string
+      thinking_tokens:
+        description: "Bajet token berfikir LLM (5000 - 6500)"
+        required: false
+        default: "6000"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: b05-live-reddit-scenic-prod
+  cancel-in-progress: false
+
+jobs:
+  b05-scenic-production:
+    name: "B05 Production (Reddit/Art -> 4x Upscale -> Telegram -> SQLite)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "2. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Cache Pustaka Python Seragam (requirements.txt)"
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: Linux-pip-qwen35-prod-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            Linux-pip-qwen35-prod-
+
+      - name: "4. Pasang Pustaka daripada requirements.txt"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: "5. Cache Model A04 & A05 Seragam (hf-qwen35-4b-vlm-v1)"
+        id: cache-models
+        uses: actions/cache@v4
+        with:
+          path: /tmp/sse_vault_ephemeral
+          key: hf-qwen35-4b-vlm-v1
+
+      - name: "6. Sahkan / Muat Turun Model GGUF A04 & A05 jika Cache Kosong"
+        if: steps.cache-models.outputs.cache-hit != 'true'
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+        run: |
+          mkdir -p /tmp/sse_vault_ephemeral
+          python3 - << 'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+
+          token = os.environ["SSE_HF_TOKEN"].strip()
+          vault = "braderdin007/chibi-models-vault"
+          cache_dir = "/tmp/sse_vault_ephemeral"
+          for fname in ("Qwen3.5-4B-Q4_K_M.gguf", "mmproj-F16.gguf"):
+              hf_hub_download(repo_id=vault, filename=fname, local_dir=cache_dir, token=token)
+              print(f"Downloaded {fname} -> {cache_dir}")
+          PY
+
+      - name: "7. Jalankan Enjin Induk B05 (Siap 1 Gambar -> Terus Muat Naik)"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          SSE_VAULT_CACHE_DIR: /tmp/sse_vault_ephemeral
+          REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
+          VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
+          TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
+          INPUT_BATCH_COUNT: ${{ github.event.inputs.batch_count || '10' }}
+          INPUT_THINKING_TOKENS: ${{ github.event.inputs.thinking_tokens || '6000' }}
+        run: |
+          mkdir -p /tmp/sse_vault_ephemeral data/B05 temp
+          python3 live-engine-reddit/B05_live_reddit_master_engine.py \
+            --count "${INPUT_BATCH_COUNT}" \
+            --thinking-tokens "${INPUT_THINKING_TOKENS}" \
+            --backend "HF_SPACE_API"
+
+      - name: "8. Auto-Commit Selamat Pangkalan Data B05 (.db & manifest .json)"
+        if: always()
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 -c '
+          import glob, os, sqlite3
+          for db_file in glob.glob("data/B05/*.db"):
+              try:
+                  conn = sqlite3.connect(db_file)
+                  conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                  conn.close()
+              except Exception:
+                  pass
+              for ext in ("-wal", "-shm"):
+                  j = db_file + ext
+                  if os.path.exists(j):
+                      os.remove(j)
+          '
+
+          git add -f data/B05/*.db data/B05/*.json 2>/dev/null || true
+
+          if ! git diff --cached --quiet; then
+            git commit -m "cron(b05): sync scenic archive database & manifest [skip ci]"
+          else
+            echo "Tiada perubahan rekod baharu dalam data/B05/ untuk di-commit."
+            exit 0
+          fi
+
+          git checkout -- . 2>/dev/null || true
+
+          for i in 1 2 3; do
+            git fetch origin main
+            if git rebase origin/main; then
+              if git push origin main; then
+                echo "Berjaya rebase & sync pangkalan data B05 ke GitHub!"
+                exit 0
+              fi
+            else
+              git rebase --abort 2>/dev/null || true
+              if git merge -X ours --no-edit origin/main; then
+                if git push origin main; then
+                  echo "Berjaya merge & push pangkalan data B05 ke GitHub!"
+                  exit 0
+                fi
+              fi
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: "9. Muat Naik Laporan Larian B05 (Artifact)"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b05-scenic-production-report
+          path: temp/b05_run_report.json
+          retention-days: 7
+          if-no-files-found: ignore

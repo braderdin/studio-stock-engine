@@ -1,0 +1,20 @@
+# ==============================================================================
+# B01 SUBREDDIT & OPEN ART GALLERY HARVESTING RULES (100% ENGLISH)
+# ==============================================================================
+# Format:
+#   SUBREDDITS = comma-separated subreddit names (without r/)
+#   OPEN_FEEDS = comma-separated open art/nature sources
+#   MIN_EXCERPT_CHARS = minimum target length when source text allows
+#   MAX_EXCERPT_CHARS = strict upper cap (1200-1400 chars) for source text
+#   REDIS_DEDUP_TTL_DAYS = 180 days lock against repeating the same source
+#   VLM_OCR_TRUNCATE = false (NEVER truncate VLM OCR/visual extraction)
+# ==============================================================================
+
+SUBREDDITS=oilpainting,ImaginaryLandscapes,painting,Watercolor,Gouache,EarthPorn,Waterfalls,MostBeautiful,SkyPorn,AutumnPorn,NatureIsFuckingLit
+OPEN_FEEDS=artic_oil_landscapes,wikimedia_oil_landscapes
+MIN_EXCERPT_CHARS=1200
+MAX_EXCERPT_CHARS=1400
+REDIS_DEDUP_TTL_DAYS=180
+VLM_OCR_TRUNCATE=false
+
+VLM_OCR_INSTRUCTION_EN=Inspect this reference artwork or landscape image thoroughly. Extract ALL visible text, signatures, inscriptions, or labels verbatim without omitting a single word, followed by a complete visual breakdown of brushwork texture, medium, lighting direction, atmospheric depth, color palette, and natural scenery elements. Do not truncate your response.

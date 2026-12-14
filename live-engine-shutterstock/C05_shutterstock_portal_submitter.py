@@ -412,7 +412,7 @@ def auto_submit_shutterstock_portal(
             csv_ready = False
             for attempt in range(1, 19):
                 has_csv_btn = page.locator('button[data-testid="csv-upload"], :text-is("Upload CSV")').count() > 0
-                asset_cards = page.locator('[data-testid="asset-card"], input[type="checkbox"][aria-label^="select asset"]').count()
+                asset_cards = page.locator('[data-testid="asset-card"]').count()
                 if has_csv_btn and asset_cards >= max(1, expected_count):
                     csv_ready = True
                     log_c05(f"  {asset_cards}/{expected_count} aset sedia dalam Not submitted.")
@@ -445,59 +445,80 @@ def auto_submit_shutterstock_portal(
                 except Exception:
                     continue
 
-            ready_btn = page.locator('button[data-testid="select_ready_to_submit-button"], button:has-text("Select Ready to Submit")').first
-            if ready_btn.is_visible(timeout=5000):
-                log_c05("Mengklik 'Select Ready to Submit'...")
-                ready_btn.click()
-                human_delay(2.5, 4.0)
+            # Beri ruang 6 saat & pantau sehingga semua expected_count aset memaparkan 'Ready to submit'
+            log_c05(f"Menunggu UI mengemas kini status 'Ready to submit' untuk {expected_count} aset...")
+            time.sleep(6)
+            for wait_tick in range(1, 13):
+                ready_now = page.locator('[data-testid="asset-card"]:has-text("Ready to submit")').count()
+                if ready_now >= max(1, expected_count):
+                    log_c05(f"  Semua {ready_now}/{expected_count} aset disahkan berstatus 'Ready to submit'.")
+                    break
+                log_c05(f"  Semakan UI [{wait_tick}/12]: {ready_now}/{expected_count} aset sedia...")
+                time.sleep(2.5)
 
-            # Pastikan sekurang-kurangnya 1 aset ditandakan (checkbox checked)
-            if page.locator('input[type="checkbox"]:checked').count() == 0:
-                first_cb = page.locator('input[type="checkbox"][aria-label^="select asset"]').first
-                if first_cb.count() > 0:
-                    first_cb.check(force=True)
-                    human_delay(1.0, 2.0)
-
-            submit_btn = page.locator('button:has(p:text-is("Submit")), button:text-is("Submit")').last
-            if submit_btn.count() == 0:
-                submit_btn = page.locator('button:has-text("Submit"):not([data-testid="select_ready_to_submit-button"])').last
-
+            # Gelung sapuan: ulangi Select Ready to Submit -> Submit sehingga baki 'Ready to submit' == 0
             submitted_ok = False
-            if submit_btn.is_visible(timeout=5000) and submit_btn.is_enabled():
-                submit_btn.scroll_into_view_if_needed()
-                human_delay(1.0, 2.0)
-                log_c05("Mengklik butang merah 'Submit'...")
-                submit_btn.click()
-                human_delay(3.0, 5.0)
-
-                # Semak jika ada dialog pengesahan serahan
-                for dlg_sel in (
-                    'div[role="dialog"] button:has-text("Submit")',
-                    'div[role="dialog"] button:has-text("Confirm")',
-                    'div[role="dialog"] button:has-text("Yes")',
-                ):
-                    confirm_sub = page.locator(dlg_sel).first
-                    try:
-                        if confirm_sub.is_visible(timeout=2000) and confirm_sub.is_enabled():
-                            log_c05(f"Mengesahkan dialog serahan ({dlg_sel})...")
-                            confirm_sub.click()
-                            human_delay(3.0, 5.0)
-                            break
-                    except Exception:
-                        continue
-
-                # Pantau sehingga toast berjaya muncul atau tab 'Not submitted (0)' dikemas kini (had 25 saat)
-                for chk_idx in range(1, 13):
-                    time.sleep(2)
-                    body_txt = page.inner_text("body").lower()
-                    if (
-                        "submitted successfully" in body_txt
-                        or "not submitted (0)" in body_txt
-                        or "there are no assets to display" in body_txt
-                    ):
+            for pass_num in range(1, 6):
+                ready_cards = page.locator('[data-testid="asset-card"]:has-text("Ready to submit")')
+                ready_total = ready_cards.count()
+                if ready_total == 0:
+                    if pass_num > 1:
                         submitted_ok = True
-                        log_c05(f"Pengesahan serahan Shutterstock diterima (semakan ke-{chk_idx}).")
-                        break
+                    break
+
+                log_c05(f"[Pusingan {pass_num}] Menandakan {ready_total} aset berstatus 'Ready to submit'...")
+                ready_btn = page.locator('button[data-testid="select_ready_to_submit-button"], button:has-text("Select Ready to Submit")').first
+                if ready_btn.is_visible(timeout=3000):
+                    ready_btn.click()
+                    human_delay(1.8, 2.8)
+
+                # Pastikan setiap kad 'Ready to submit' benar-benar ditandakan checkboxnya
+                for idx_c in range(ready_total):
+                    cb = ready_cards.nth(idx_c).locator('input[type="checkbox"]').first
+                    try:
+                        if cb.count() > 0 and not cb.is_checked():
+                            cb.check(force=True)
+                            time.sleep(0.3)
+                    except Exception:
+                        pass
+
+                human_delay(1.2, 2.2)
+                submit_btn = page.locator('button:has(p:text-is("Submit")), button:text-is("Submit")').last
+                if submit_btn.count() == 0:
+                    submit_btn = page.locator('button:has-text("Submit"):not([data-testid="select_ready_to_submit-button"])').last
+
+                if submit_btn.is_visible(timeout=4000) and submit_btn.is_enabled():
+                    submit_btn.scroll_into_view_if_needed()
+                    log_c05(f"[Pusingan {pass_num}] Mengklik butang merah 'Submit' untuk {ready_total} aset...")
+                    submit_btn.click()
+                    human_delay(3.0, 4.5)
+
+                    for dlg_sel in (
+                        'div[role="dialog"] button:has-text("Submit")',
+                        'div[role="dialog"] button:has-text("Confirm")',
+                        'div[role="dialog"] button:has-text("Yes")',
+                    ):
+                        confirm_sub = page.locator(dlg_sel).first
+                        try:
+                            if confirm_sub.is_visible(timeout=1800) and confirm_sub.is_enabled():
+                                confirm_sub.click()
+                                human_delay(2.5, 4.0)
+                                break
+                        except Exception:
+                            continue
+
+                    # Tunggu sehingga bilangan 'Ready to submit' berkurang selepas pelayan memproses
+                    for _ in range(15):
+                        time.sleep(2)
+                        rem_now = page.locator('[data-testid="asset-card"]:has-text("Ready to submit")').count()
+                        if rem_now < ready_total:
+                            submitted_ok = True
+                            log_c05(f"[Pusingan {pass_num}] Berjaya dihantar! Baki 'Ready to submit': {rem_now}")
+                            break
+                    time.sleep(3)
+                else:
+                    log_c05(f"[Pusingan {pass_num}] Butang Submit belum aktif; menunggu 4 saat...")
+                    time.sleep(4)
 
             # SLIDING SESSION: Simpan semula semua kuki & localStorage terkini ke Upstash Redis
             refreshed_state = context.storage_state()

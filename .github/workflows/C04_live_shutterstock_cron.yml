@@ -35,21 +35,22 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Configure Public DNS (1.1.1.1 & 8.8.8.8)
+      - name: 1. Nyahsekat DNS Runner (Guna Cloudflare 1.1.1.1 & Google 8.8.8.8)
         run: |
-          sudo bash -c 'printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf'
+          sudo sed -i '1inameserver 1.1.1.1\nnameserver 8.8.8.8' /etc/resolv.conf
+          head -n 4 /etc/resolv.conf
 
-      - name: Checkout Repository
+      - name: 2. Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Set up Python 3.12
+      - name: 3. Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Restore Shared Pip Cache (Same as B05)
+      - name: 4. Restore Shared Pip Cache (Same as B05)
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
@@ -57,7 +58,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pip-qwen35-prod-
 
-      - name: Cache Camoucat Browser & GeoIP Binaries
+      - name: 5. Cache Camoucat Browser & GeoIP Binaries
         uses: actions/cache@v4
         with:
           path: |
@@ -65,7 +66,7 @@ jobs:
             ~/.cache/camoufox
           key: camoucat-browser-v159-linux
 
-      - name: Install C01-C05 Dependencies & Fetch Camoucat
+      - name: 6. Install C01-C05 Dependencies & Fetch Camoucat
         run: |
           python -m pip install --upgrade pip
           pip install \
@@ -75,7 +76,7 @@ jobs:
           python3 -m playwright install-deps firefox
           camoufox fetch
 
-      - name: Verify Masked Secrets Presence
+      - name: 7. Verify Masked Secrets Presence
         env:
           SHUTTERSTOCK_FTPS_HOST: ${{ secrets.SHUTTERSTOCK_FTPS_HOST }}
           SHUTTERSTOCK_FTPS_PORT: ${{ secrets.SHUTTERSTOCK_FTPS_PORT }}
@@ -102,7 +103,7 @@ jobs:
                   raise SystemExit(f"Secret wajib tiada: {k}")
           PY
 
-      - name: Run C04 Live Shutterstock Master Engine
+      - name: 8. Run C04 Live Shutterstock Master Engine
         env:
           SHUTTERSTOCK_FTPS_HOST: ${{ secrets.SHUTTERSTOCK_FTPS_HOST }}
           SHUTTERSTOCK_FTPS_PORT: ${{ secrets.SHUTTERSTOCK_FTPS_PORT }}
@@ -123,7 +124,7 @@ jobs:
           fi
           python3 live-engine-shutterstock/C04_live_shutterstock_master_engine.py             --count "${C04_UPLOAD_COUNT}" ${EXTRA_ARGS}
 
-      - name: Commit & Push C04 Ledger Updates Only
+      - name: 9. Commit & Push C04 Ledger Updates Only
         if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
           git config user.name "github-actions[bot]"

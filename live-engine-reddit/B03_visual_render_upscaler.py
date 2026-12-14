@@ -283,6 +283,7 @@ def render_and_upscale_candidate(
                 "prompt": prompt_en,
                 "negative_prompt": neg_prompt_en,
                 "style_key": lora_key,
+                "style_code": lora_key,
                 "lora_key": lora_key,
                 "lora_weight": float(cfg["lora_weight"]),
                 "width": flux_w,

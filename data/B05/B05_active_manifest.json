@@ -3,10 +3,6 @@
   "active_db": "B05_reddit_archive_001.db",
   "shard_number": 1,
   "max_size_mb": 30.0,
-  "current_size_mb": 0.059,
-<<<<<<< HEAD
-  "updated_at_utc": "2026-12-14T09:27:17.106722+00:00"
-=======
-  "updated_at_utc": "2026-12-14T09:27:09.685071+00:00"
->>>>>>> 8e52b31 (chore(redis): add robust shard label detection helper)
+  "current_size_mb": 0.082,
+  "updated_at_utc": "2026-12-14T09:34:06.184135+00:00"
 }

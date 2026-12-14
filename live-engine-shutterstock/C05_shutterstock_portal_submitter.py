@@ -432,18 +432,18 @@ def auto_submit_shutterstock_portal(
                 dump_c05_diagnostics(page, "c05_csv_attach_failed")
                 return {"ok": False, "error": "Gagal melampirkan fail CSV ke dalam modal Shutterstock."}
 
-            log_c05("Menunggu Shutterstock memproses metadata CSV (12 saat)...")
-            time.sleep(12)
-
-            # Tutup dialog keputusan CSV jika terbuka
-            for close_sel in ('div[role="dialog"] button:has-text("Close")', 'div[role="dialog"] button:has-text("Done")'):
-                c_btn = page.locator(close_sel).first
+            log_c05("Menunggu dialog 'CSV processing complete' selesai diproses...")
+            for _ in range(13):
+                time.sleep(2)
+                close_btn = page.locator('div[role="dialog"] button:has-text("Close")').first
                 try:
-                    if c_btn.is_visible(timeout=1500):
-                        c_btn.click()
-                        human_delay(1.0, 2.0)
+                    if close_btn.is_visible(timeout=1000):
+                        log_c05("Dialog 'CSV processing complete' dikesan; menekan 'Close'...")
+                        close_btn.click()
+                        human_delay(1.5, 2.5)
+                        break
                 except Exception:
-                    pass
+                    continue
 
             ready_btn = page.locator('button[data-testid="select_ready_to_submit-button"], button:has-text("Select Ready to Submit")').first
             if ready_btn.is_visible(timeout=5000):

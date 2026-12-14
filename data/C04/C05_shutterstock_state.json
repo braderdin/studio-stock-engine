@@ -41,26 +41,6 @@
       "sameSite": "None"
     },
     {
-      "name": "stck_session_id",
-      "value": "5e251d93-883c-46c9-a79b-18ca9b9a0e68",
-      "domain": ".shutterstock.com",
-      "path": "/",
-      "expires": 1797267472,
-      "httpOnly": false,
-      "secure": false,
-      "sameSite": "None"
-    },
-    {
-      "name": "sstk_session_id",
-      "value": "5e251d93-883c-46c9-a79b-18ca9b9a0e68",
-      "domain": ".shutterstock.com",
-      "path": "/",
-      "expires": 1797267472,
-      "httpOnly": false,
-      "secure": false,
-      "sameSite": "None"
-    },
-    {
       "name": "accounts.hl",
       "value": "en",
       "domain": "contributor-accounts.shutterstock.com",
@@ -161,6 +141,36 @@
       "sameSite": "None"
     },
     {
+      "name": "sstk_session_start",
+      "value": "2026-12-14T16%3A59%3A58.303Z",
+      "domain": ".shutterstock.com",
+      "path": "/",
+      "expires": 1831827598.302,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "None"
+    },
+    {
+      "name": "stck_session_id",
+      "value": "9b8db932-9e8d-413a-8035-c8044d08fe12",
+      "domain": ".shutterstock.com",
+      "path": "/",
+      "expires": 1797269398,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "None"
+    },
+    {
+      "name": "sstk_session_id",
+      "value": "9b8db932-9e8d-413a-8035-c8044d08fe12",
+      "domain": ".shutterstock.com",
+      "path": "/",
+      "expires": 1797269398,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "None"
+    },
+    {
       "name": "n_v",
       "value": "554f5659a7a",
       "domain": "submit.shutterstock.com",
@@ -181,21 +191,11 @@
       "sameSite": "None"
     },
     {
-      "name": "nextc.sid",
-      "value": "s%3Az_pxVniQG5j1A11HB9lZjKTfAh6olYHL.oxolyTQ15JuQvmyNu7Ii%2FQmBdc9%2B9xjQa73Nxk0vX28",
-      "domain": "submit.shutterstock.com",
-      "path": "/",
-      "expires": 1828802747.337,
-      "httpOnly": true,
-      "secure": false,
-      "sameSite": "None"
-    },
-    {
       "name": "language",
       "value": "en",
       "domain": ".shutterstock.com",
       "path": "/",
-      "expires": 1828802747,
+      "expires": 1828803941,
       "httpOnly": false,
       "secure": false,
       "sameSite": "None"
@@ -205,7 +205,7 @@
       "value": "en",
       "domain": ".shutterstock.com",
       "path": "/",
-      "expires": 1828802747,
+      "expires": 1828803941,
       "httpOnly": false,
       "secure": false,
       "sameSite": "None"
@@ -215,7 +215,7 @@
       "value": "en",
       "domain": ".shutterstock.com",
       "path": "/",
-      "expires": 1828802747,
+      "expires": 1828803941,
       "httpOnly": false,
       "secure": false,
       "sameSite": "None"
@@ -225,17 +225,27 @@
       "value": "en",
       "domain": ".shutterstock.com",
       "path": "/",
-      "expires": 1828802747,
+      "expires": 1828803941,
       "httpOnly": false,
       "secure": false,
       "sameSite": "None"
     },
     {
+      "name": "nextc.sid",
+      "value": "s%3Az_pxVniQG5j1A11HB9lZjKTfAh6olYHL.oxolyTQ15JuQvmyNu7Ii%2FQmBdc9%2B9xjQa73Nxk0vX28",
+      "domain": "submit.shutterstock.com",
+      "path": "/",
+      "expires": 1828803942.146,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "None"
+    },
+    {
       "name": "OptanonConsent",
-      "value": "isGpcEnabled=0&datestamp=Tue+Dec+15+2026+00%3A45%3A48+GMT%2B0800+(Malaysia+Time)&version=202403.2.0&browserGpcFlag=0&isIABGlobal=false&hosts=&consentId=a6cf5781-d739-447d-86fb-fcd3547a8d19&interactionCount=1&isAnonUser=1&landingPath=NotLandingPage&groups=C0001%3A1%2CC0003%3A1%2CC0002%3A1%2CC0005%3A1%2CC0004%3A1%2CC0007%3A1&intType=1&geolocation=MY%3B03&AwaitingReconsent=false",
+      "value": "isGpcEnabled=0&datestamp=Tue+Dec+15+2026+01%3A05%3A42+GMT%2B0800+(Malaysia+Time)&version=202403.2.0&browserGpcFlag=0&isIABGlobal=false&hosts=&consentId=a6cf5781-d739-447d-86fb-fcd3547a8d19&interactionCount=1&isAnonUser=1&landingPath=NotLandingPage&groups=C0001%3A1%2CC0003%3A1%2CC0002%3A1%2CC0005%3A1%2CC0004%3A1%2CC0007%3A1&intType=1&geolocation=MY%3B03&AwaitingReconsent=false",
       "domain": ".shutterstock.com",
       "path": "/",
-      "expires": 1828802748,
+      "expires": 1828803942,
       "httpOnly": false,
       "secure": true,
       "sameSite": "None"
@@ -251,7 +261,7 @@
         },
         {
           "name": "statsig.session_id.1625379897",
-          "value": "{\"sessionID\":\"ea14cc25-52ed-4d8d-ba85-b56cddc73156\",\"startTime\":1797266746835,\"lastUpdate\":1797266746835}"
+          "value": "{\"sessionID\":\"423280f1-5755-4f6b-a5ef-15c6e2114f01\",\"startTime\":1797267941080,\"lastUpdate\":1797267941080}"
         }
       ]
     }

@@ -53,6 +53,42 @@ DEFAULT_B04_JSON = TEMP_DIR / "b04_published_record.json"
 console = Console()
 
 
+
+def _extract_pure_visual_commentary(raw_text: str, art_style: str = "", title_en: str = "") -> str:
+    """Menyaring keluar laporan teknikal OCR (Detected X objects / visible text) dan memulangkan ulasan visual murni."""
+    txt = re.sub(r"\s+", " ", (raw_text or "").strip())
+    if not txt:
+        return ""
+
+    # Jika mengandungi penanda laporan A05, ekstrak bahagian selepas 'detailed visual commentary showing'
+    m_com = re.search(r"with detailed visual commentary showing\s+(.+)$", txt, flags=re.IGNORECASE)
+    if m_com:
+        txt = m_com.group(1).strip()
+    else:
+        txt = re.sub(
+            r"Detected\s+\d+\s+objects?\s*\([^)]*\)\s*against\s+[^,]+,\s*displaying\s+visible\s+text\s*'[^']*',?\s*",
+            "",
+            txt,
+            flags=re.IGNORECASE,
+        ).strip()
+
+    # Buang sebarang sisa frasa teknikal atau perkataan 'digital painting' / 'digital art'
+    txt = re.sub(r"\b(a|an)\s+(vibrant\s+)?digital\s+(painting|illustration|art|artwork)\b", "a fine art painting", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\bdigital\s+(painting|illustration|art|artwork)\b", "fine art painting", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\s*Archival Edition\s*\([^)]*\)\.?", "", txt, flags=re.IGNORECASE).strip()
+
+    if txt:
+        txt = txt[0].upper() + txt[1:]
+        if not txt.endswith("."):
+            txt += "."
+
+    style_clean = re.sub(r"\s+", " ", (art_style or "").strip()).rstrip(".")
+    if style_clean and style_clean.lower() not in txt.lower():
+        body_lower = txt[0].lower() + txt[1:] if len(txt) > 1 else txt.lower()
+        return f"{style_clean} depicting {body_lower}"
+    return txt
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 

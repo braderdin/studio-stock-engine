@@ -35,58 +35,71 @@ jobs:
   b05-scenic-production:
     name: "B05 Production (Reddit/Art -> 4x Upscale -> Telegram -> SQLite)"
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 45
 
     steps:
-      - name: "1. Checkout Repositori"
+      - name: "1. Nyahsekat DNS Runner (Guna Cloudflare 1.1.1.1 & Google 8.8.8.8)"
+        run: |
+          sudo sed -i '1inameserver 1.1.1.1\nnameserver 8.8.8.8' /etc/resolv.conf
+          head -n 4 /etc/resolv.conf
+
+      - name: "2. Checkout Repositori"
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: "2. Sediakan Python 3.12"
+      - name: "3. Sediakan Persekitaran Python 3.12"
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: "3. Cache Pustaka Python Seragam (requirements.txt)"
+      - name: "4. Cache Model GGUF + VLM Projector (Qwen3.5-4B-Q4_K_M + mmproj-F16)"
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-qwen35-4b-vlm-v1
+
+      - name: "5. Pulihkan / Simpan Cache Pip"
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: Linux-pip-qwen35-prod-${{ hashFiles('requirements.txt') }}
+          key: ${{ runner.os }}-pip-qwen35-prod-${{ hashFiles('requirements.txt') }}
           restore-keys: |
-            Linux-pip-qwen35-prod-
+            ${{ runner.os }}-pip-qwen35-prod-
 
-      - name: "4. Pasang Pustaka daripada requirements.txt"
+      - name: "6. Pasang Kebergantungan Python & llama-cpp-python (CPU Wheel)"
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: "5. Cache Model A04 & A05 Seragam (hf-qwen35-4b-vlm-v1)"
-        id: cache-models
-        uses: actions/cache@v4
-        with:
-          path: /tmp/sse_vault_ephemeral
-          key: hf-qwen35-4b-vlm-v1
-
-      - name: "6. Sahkan / Muat Turun Model GGUF A04 & A05 jika Cache Kosong"
-        if: steps.cache-models.outputs.cache-hit != 'true'
+      - name: "7. Sahkan Cache Qwen3.5-4B + mmproj-F16 (Tanpa Cache Model Vault)"
         env:
           SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
         run: |
-          mkdir -p /tmp/sse_vault_ephemeral
           python3 - << 'PY'
           import os
+          from pathlib import Path
           from huggingface_hub import hf_hub_download
 
-          token = os.environ["SSE_HF_TOKEN"].strip()
-          vault = "braderdin007/chibi-models-vault"
-          cache_dir = "/tmp/sse_vault_ephemeral"
-          for fname in ("Qwen3.5-4B-Q4_K_M.gguf", "mmproj-F16.gguf"):
-              hf_hub_download(repo_id=vault, filename=fname, local_dir=cache_dir, token=token)
-              print(f"Downloaded {fname} -> {cache_dir}")
+          cache_root = Path.home() / ".cache" / "huggingface"
+          cache_root.mkdir(parents=True, exist_ok=True)
+          token = os.getenv("SSE_HF_TOKEN", "").strip() or None
+
+          targets = [
+              ("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"),
+              ("unsloth/Qwen3.5-4B-GGUF", "mmproj-F16.gguf"),
+          ]
+          for repo_id, fname in targets:
+              existing = list(cache_root.rglob(fname))
+              if existing:
+                  print(f"[CACHE HIT] {fname} -> {existing[0]}", flush=True)
+              else:
+                  print(f"[DOWNLOAD] Menarik {repo_id}/{fname} ke ~/.cache/huggingface ...", flush=True)
+                  p = hf_hub_download(repo_id=repo_id, filename=fname, token=token)
+                  print(f"[SAVED] {fname} -> {p}", flush=True)
           PY
 
-      - name: "7. Jalankan Enjin Induk B05 (Siap 1 Gambar -> Terus Muat Naik)"
+      - name: "8. Jalankan Enjin Induk B05 (Siap 1 Gambar -> Terus Muat Naik)"
         env:
           SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
           SSE_VAULT_CACHE_DIR: /tmp/sse_vault_ephemeral
@@ -102,7 +115,7 @@ jobs:
             --thinking-tokens "${INPUT_THINKING_TOKENS}" \
             --backend "HF_SPACE_API"
 
-      - name: "8. Auto-Commit Selamat Pangkalan Data B05 (.db & manifest .json)"
+      - name: "9. Auto-Commit Selamat Pangkalan Data B05 (.db & manifest .json)"
         if: always()
         run: |
           git config --global user.name "github-actions[bot]"
@@ -154,7 +167,7 @@ jobs:
           done
           exit 1
 
-      - name: "9. Muat Naik Laporan Larian B05 (Artifact)"
+      - name: "10. Muat Naik Laporan Larian B05 (Artifact)"
         if: always()
         uses: actions/upload-artifact@v4
         with:

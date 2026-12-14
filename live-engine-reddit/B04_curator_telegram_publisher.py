@@ -438,6 +438,65 @@ class TelegramArchiveBridge:
         }
 
 
+def _detect_upstash_shard_label(mgr: Any, env_var_name: str, key_hint: str, fallback_label: str) -> str:
+    for attr in ("active_account", "current_account", "account_name", "shard_name"):
+        val = getattr(mgr, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+
+    for fn_name in ("get_account_for_key", "resolve_shard", "get_shard_info", "get_status"):
+        fn = getattr(mgr, fn_name, None)
+        if callable(fn):
+            try:
+                info = fn(key_hint) if fn_name in ("get_account_for_key", "resolve_shard") else fn()
+                if isinstance(info, str) and info.strip():
+                    return info.strip()
+                if isinstance(info, dict):
+                    for k in ("account", "account_name", "name", "id", "shard", "url"):
+                        if info.get(k):
+                            raw_v = str(info[k])
+                            return urllib.parse.urlparse(raw_v).netloc or raw_v
+                if isinstance(info, list) and info and isinstance(info[0], dict):
+                    for k in ("account", "account_name", "name", "id", "shard", "url"):
+                        if info[0].get(k):
+                            raw_v = str(info[0][k])
+                            return urllib.parse.urlparse(raw_v).netloc or raw_v
+            except Exception:
+                pass
+
+    for list_attr in ("accounts", "shards", "clients", "_accounts", "_shards"):
+        seq = getattr(mgr, list_attr, None)
+        if isinstance(seq, list) and seq:
+            idx = int(hashlib.sha1(key_hint.encode("utf-8")).hexdigest(), 16) % len(seq) if key_hint else 0
+            item = seq[idx]
+            if isinstance(item, dict):
+                for k in ("name", "account", "id", "label", "url"):
+                    if item.get(k):
+                        raw_v = str(item[k])
+                        return f"shard_{idx}:{urllib.parse.urlparse(raw_v).netloc or raw_v}"
+            return f"shard_{idx}"
+
+    raw_env = os.getenv(env_var_name, "").strip()
+    if raw_env:
+        try:
+            parsed = json.loads(raw_env)
+            if isinstance(parsed, list) and parsed:
+                idx = int(hashlib.sha1(key_hint.encode("utf-8")).hexdigest(), 16) % len(parsed) if key_hint else 0
+                entry = parsed[idx]
+                if isinstance(entry, dict):
+                    lbl = entry.get("name") or entry.get("id") or entry.get("label")
+                    if lbl:
+                        return str(lbl)
+                    url_str = str(entry.get("url") or entry.get("UPSTASH_REDIS_REST_URL") or entry.get("UPSTASH_VECTOR_REST_URL") or "")
+                    host = urllib.parse.urlparse(url_str).netloc
+                    if host:
+                        return f"shard_{idx}:{host}"
+                return f"shard_{idx}"
+        except Exception:
+            pass
+    return fallback_label
+
+
 class RedisMetadataIndexBridge:
     """Menyimpan metadata aset ringan & padat di Upstash Redis + mengesan akaun aktif."""
 
@@ -457,25 +516,7 @@ class RedisMetadataIndexBridge:
         return mod
 
     def detect_account_label(self, key_hint: str) -> str:
-        raw_env = os.getenv("REDIS_MULTI_ACCOUNTS_JSON", "").strip()
-        if raw_env:
-            try:
-                parsed = json.loads(raw_env)
-                if isinstance(parsed, list) and parsed:
-                    idx = int(hashlib.sha1(key_hint.encode("utf-8")).hexdigest(), 16) % len(parsed)
-                    entry = parsed[idx]
-                    if isinstance(entry, dict):
-                        lbl = entry.get("name") or entry.get("id") or entry.get("label")
-                        if lbl:
-                            return str(lbl)
-                        url_str = str(entry.get("url") or entry.get("UPSTASH_REDIS_REST_URL") or "")
-                        host = urllib.parse.urlparse(url_str).netloc
-                        if host:
-                            return f"shard_{idx}:{host}"
-                    return f"redis_shard_{idx}"
-            except Exception:
-                pass
-        return "upstash_redis_default"
+        return _detect_upstash_shard_label(self.mgr, "REDIS_MULTI_ACCOUNTS_JSON", key_hint, "upstash_redis_default")
 
     def save_compact_asset_index(self, redis_key: str, compact_payload: Dict[str, Any]) -> Tuple[bool, str]:
         acct = self.detect_account_label(redis_key)
@@ -608,9 +649,11 @@ def curate_and_publish_asset(
     vec_days = int(rules["vector_retention_days"])
     vec_doc_id = f"b05_asset_{asset_id}"
     vec_expires = (now_utc() + timedelta(days=vec_days)).isoformat()
+    vec_account_used = "upstash_vector_default"
     try:
         a02_mod: Any = importlib.import_module("core.A02_vector_shard_manager")
         vec_mgr: Any = a02_mod.get_vector_manager() if hasattr(a02_mod, "get_vector_manager") else a02_mod
+        vec_account_used = _detect_upstash_shard_label(vec_mgr, "VECTOR_MULTI_ACCOUNTS_JSON", vec_doc_id, "upstash_vector_default")
         upsert_fn = getattr(vec_mgr, "upsert_text", None) or getattr(vec_mgr, "upsert", None)
         if callable(upsert_fn):
             try:
@@ -657,10 +700,18 @@ def curate_and_publish_asset(
         "final_prompt_en": str(asset_info.get("final_prompt_en") or ""),
         "master_image_path": str(master_path),
         "gemini_preview_path": str(asset_info.get("gemini_preview_path") or ""),
+        "dpi": int(asset_info.get("dpi") or 300),
+        "color_mode": "RGB",
+        "file_format": "PNG",
+        "credit_line": str(rules["credit_line"]),
+        "asset_status": "VERIFIED_ARCHIVED",
+        "downstream_ready": 1,
         "telegram": {
             "channel_id": str(tg_info.get("channel_id") or ""),
             "message_id": str(tg_info.get("message_id") or ""),
             "file_id": str(tg_info.get("file_id") or ""),
+            "file_name": master_path.name,
+            "bot_alias": "@studio_stock_engine_bot",
             "upload_sec": upload_sec,
         },
         "redis": {
@@ -671,6 +722,7 @@ def curate_and_publish_asset(
         "vector": {
             "vector_namespace": vec_ns,
             "vector_doc_id": vec_doc_id,
+            "vector_account_used": vec_account_used,
             "vector_expires_at_utc": vec_expires,
         },
         "timings": {

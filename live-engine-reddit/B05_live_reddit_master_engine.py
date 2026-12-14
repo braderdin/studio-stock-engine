@@ -189,11 +189,63 @@ class B05ArchiveDatabaseManager:
         }
         self.manifest_path.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
 
+    def _migrate_existing_schema(self, conn: sqlite3.Connection) -> None:
+        """Menambah kolum baharu pada .db sedia ada tanpa memadam rekod lama (had <= 20 kolum/jadual)."""
+        migrations: Dict[str, List[Tuple[str, str]]] = {
+            "b05_run_sessions": [
+                ("db_shard_name", "TEXT DEFAULT 'B05_reddit_archive_001.db'"),
+                ("llm_model_used", "TEXT DEFAULT 'Qwen3.5-4B-Q4_K_M'"),
+                ("t2i_model_used", "TEXT DEFAULT 'flux-2-klein-4b-Q4_K_M'"),
+            ],
+            "b05_source_ledger": [
+                ("source_language", "TEXT DEFAULT 'en'"),
+                ("redis_ttl_days", "INTEGER DEFAULT 180"),
+            ],
+            "b05_master_assets": [
+                ("dpi", "INTEGER DEFAULT 300"),
+                ("color_mode", "TEXT DEFAULT 'RGB'"),
+                ("file_format", "TEXT DEFAULT 'PNG'"),
+                ("credit_line", "TEXT DEFAULT 'Visual Archive by Braderdin Studio'"),
+                ("created_at_utc", "TEXT DEFAULT ''"),
+            ],
+            "b05_cloud_pointers": [
+                ("telegram_file_name", "TEXT DEFAULT ''"),
+                ("telegram_bot_alias", "TEXT DEFAULT '@studio_stock_engine_bot'"),
+                ("vector_account_used", "TEXT DEFAULT 'upstash_vector_default'"),
+                ("asset_status", "TEXT DEFAULT 'VERIFIED_ARCHIVED'"),
+                ("downstream_ready", "INTEGER DEFAULT 1"),
+            ],
+        }
+        for tbl_name, cols_to_add in migrations.items():
+            cur = conn.execute(f"PRAGMA table_info({tbl_name});")
+            existing_cols = {row[1] for row in cur.fetchall()}
+            for col_name, col_def in cols_to_add:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_def};")
+
+        conn.execute(
+            """
+            UPDATE b05_cloud_pointers
+               SET telegram_file_name = asset_id || '_master_300dpi.png'
+             WHERE telegram_file_name IS NULL OR telegram_file_name = '';
+            """
+        )
+        conn.execute(
+            """
+            UPDATE b05_master_assets
+               SET created_at_utc = COALESCE(
+                   (SELECT archived_at_utc FROM b05_cloud_pointers p WHERE p.asset_id = b05_master_assets.asset_id),
+                   ''
+               )
+             WHERE created_at_utc IS NULL OR created_at_utc = '';
+            """
+        )
+
     def _init_schema(self, conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
 
-        # Jadual 1 (11 kolum): Rekod sesi larian B05
+        # Jadual 1 (14 kolum <= 20): Rekod sesi larian B05
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS b05_run_sessions (
@@ -203,6 +255,9 @@ class B05ArchiveDatabaseManager:
                 myt_slot_label TEXT,
                 environment TEXT,
                 backend_used TEXT,
+                db_shard_name TEXT,
+                llm_model_used TEXT,
+                t2i_model_used TEXT,
                 requested_count INTEGER,
                 completed_count INTEGER,
                 failed_count INTEGER,
@@ -212,7 +267,7 @@ class B05ArchiveDatabaseManager:
             """
         )
 
-        # Jadual 2 (12 kolum): Rekod sumber tuaian + kunci & akaun Redis 180 hari
+        # Jadual 2 (14 kolum <= 20): Rekod sumber tuaian + kunci & akaun Redis 180 hari
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS b05_source_ledger (
@@ -223,16 +278,18 @@ class B05ArchiveDatabaseManager:
                 external_post_id TEXT,
                 source_url TEXT,
                 source_url_hash TEXT,
+                source_language TEXT,
                 raw_excerpt_1400 TEXT,
                 vlm_full_ocr_notes TEXT,
                 redis_dedup_key TEXT,
                 redis_account_used TEXT,
+                redis_ttl_days INTEGER,
                 harvested_at_utc TEXT
             );
             """
         )
 
-        # Jadual 3 (15 kolum): Katalog induk aset visual & metadata 100% Bahasa Inggeris
+        # Jadual 3 (20 kolum <= 20): Katalog induk aset visual & metadata 100% Bahasa Inggeris
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS b05_master_assets (
@@ -248,14 +305,19 @@ class B05ArchiveDatabaseManager:
                 aspect_ratio TEXT,
                 pixel_dimensions TEXT,
                 megapixels REAL,
+                dpi INTEGER,
+                color_mode TEXT,
+                file_format TEXT,
                 file_size_mb REAL,
                 sha256_hash TEXT,
-                phash_hex TEXT
+                phash_hex TEXT,
+                credit_line TEXT,
+                created_at_utc TEXT
             );
             """
         )
 
-        # Jadual 4 (12 kolum): Penunjuk storan awan (Telegram, Redis metadata & Vector 5 hari)
+        # Jadual 4 (17 kolum <= 20): Penunjuk storan awan (Telegram, Redis & Vector + status read-only)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS b05_cloud_pointers (
@@ -265,15 +327,21 @@ class B05ArchiveDatabaseManager:
                 telegram_channel_id TEXT,
                 telegram_message_id TEXT,
                 telegram_file_id TEXT,
+                telegram_file_name TEXT,
+                telegram_bot_alias TEXT,
                 redis_meta_key TEXT,
                 redis_account_used TEXT,
                 vector_namespace TEXT,
                 vector_doc_id TEXT,
+                vector_account_used TEXT,
                 vector_expires_at_utc TEXT,
+                asset_status TEXT,
+                downstream_ready INTEGER,
                 archived_at_utc TEXT
             );
             """
         )
+        self._migrate_existing_schema(conn)
         conn.commit()
 
     def _open_active_db(self) -> None:
@@ -320,9 +388,10 @@ class B05ArchiveDatabaseManager:
             """
             INSERT OR REPLACE INTO b05_run_sessions (
                 run_id, started_at_utc, finished_at_utc, myt_slot_label, environment,
-                backend_used, requested_count, completed_count, failed_count,
+                backend_used, db_shard_name, llm_model_used, t2i_model_used,
+                requested_count, completed_count, failed_count,
                 total_elapsed_sec, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 row["run_id"],
@@ -331,6 +400,9 @@ class B05ArchiveDatabaseManager:
                 row.get("myt_slot_label", ""),
                 row.get("environment", ""),
                 row.get("backend_used", ""),
+                self.active_db_name,
+                row.get("llm_model_used", "Qwen3.5-4B-Q4_K_M"),
+                row.get("t2i_model_used", "flux-2-klein-4b-Q4_K_M"),
                 int(row.get("requested_count", 0)),
                 int(row.get("completed_count", 0)),
                 int(row.get("failed_count", 0)),
@@ -350,9 +422,10 @@ class B05ArchiveDatabaseManager:
             """
             INSERT OR IGNORE INTO b05_source_ledger (
                 source_id, run_id, platform, subreddit_or_feed, external_post_id,
-                source_url, source_url_hash, raw_excerpt_1400, vlm_full_ocr_notes,
-                redis_dedup_key, redis_account_used, harvested_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                source_url, source_url_hash, source_language, raw_excerpt_1400,
+                vlm_full_ocr_notes, redis_dedup_key, redis_account_used,
+                redis_ttl_days, harvested_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 src["source_id"],
@@ -362,10 +435,12 @@ class B05ArchiveDatabaseManager:
                 src.get("external_post_id", ""),
                 src.get("source_url", ""),
                 src.get("source_url_hash", ""),
+                "en",
                 src.get("raw_excerpt_1400", ""),
                 src.get("vlm_full_ocr_notes", ""),
                 src.get("redis_dedup_key", ""),
                 src.get("redis_account_used", ""),
+                int(src.get("redis_ttl_days", 180)),
                 src.get("harvested_at_utc", now_utc().isoformat()),
             ),
         )
@@ -379,14 +454,16 @@ class B05ArchiveDatabaseManager:
         assert self.conn is not None
 
         asset_id = pub["asset_id"]
+        archived_ts = str(pub.get("archived_at_utc") or now_utc().isoformat())
         self.conn.execute(
             """
             INSERT OR REPLACE INTO b05_master_assets (
                 asset_id, run_id, source_id, title_en, description_en,
                 hashtags_en, final_prompt_en, art_medium_style, lora_used,
-                aspect_ratio, pixel_dimensions, megapixels, file_size_mb,
-                sha256_hash, phash_hex
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                aspect_ratio, pixel_dimensions, megapixels, dpi, color_mode,
+                file_format, file_size_mb, sha256_hash, phash_hex,
+                credit_line, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 asset_id,
@@ -401,9 +478,14 @@ class B05ArchiveDatabaseManager:
                 pub.get("aspect_ratio", ""),
                 pub.get("pixel_dimensions", ""),
                 float(pub.get("megapixels", 0.0)),
+                int(pub.get("dpi", 300)),
+                str(pub.get("color_mode", "RGB")),
+                str(pub.get("file_format", "PNG")),
                 float(pub.get("file_size_mb", 0.0)),
                 pub.get("sha256_hash", ""),
                 pub.get("phash_hex", ""),
+                str(pub.get("credit_line", "Visual Archive by Braderdin Studio")),
+                archived_ts,
             ),
         )
 
@@ -416,10 +498,12 @@ class B05ArchiveDatabaseManager:
             """
             INSERT OR REPLACE INTO b05_cloud_pointers (
                 pointer_id, asset_id, prompt_id, telegram_channel_id,
-                telegram_message_id, telegram_file_id, redis_meta_key,
-                redis_account_used, vector_namespace, vector_doc_id,
-                vector_expires_at_utc, archived_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                telegram_message_id, telegram_file_id, telegram_file_name,
+                telegram_bot_alias, redis_meta_key, redis_account_used,
+                vector_namespace, vector_doc_id, vector_account_used,
+                vector_expires_at_utc, asset_status, downstream_ready,
+                archived_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
                 pointer_id,
@@ -428,12 +512,17 @@ class B05ArchiveDatabaseManager:
                 str(tg.get("channel_id", "")),
                 str(tg.get("message_id", "")),
                 str(tg.get("file_id", "")),
+                str(tg.get("file_name") or f"{asset_id}_master_300dpi.png"),
+                str(tg.get("bot_alias") or "@studio_stock_engine_bot"),
                 str(rd.get("redis_meta_key", "")),
                 str(rd.get("redis_account_used", "")),
                 str(vc.get("vector_namespace", "")),
                 str(vc.get("vector_doc_id", "")),
+                str(vc.get("vector_account_used", "")),
                 str(vc.get("vector_expires_at_utc", "")),
-                pub.get("archived_at_utc", now_utc().isoformat()),
+                str(pub.get("asset_status", "VERIFIED_ARCHIVED")),
+                int(pub.get("downstream_ready", 1)),
+                archived_ts,
             ),
         )
         self.conn.commit()

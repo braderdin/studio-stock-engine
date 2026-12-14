@@ -142,11 +142,24 @@ class C04LedgerManager:
                 ftps_remote_path TEXT,
                 redis_dedup_key TEXT,
                 redis_shard_used TEXT,
+                b05_sha256 TEXT,
+                tg_png_sha256 TEXT,
+                phash_hex TEXT,
                 uploaded_at_utc TEXT,
                 submission_status TEXT DEFAULT 'FTPS_UPLOADED'
             );
             """
         )
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(c04_shutterstock_submissions)").fetchall()
+        }
+        for col_name, col_type in (
+            ("b05_sha256", "TEXT"),
+            ("tg_png_sha256", "TEXT"),
+            ("phash_hex", "TEXT"),
+        ):
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE c04_shutterstock_submissions ADD COLUMN {col_name} {col_type};")
         conn.commit()
         conn.close()
 
@@ -162,21 +175,37 @@ class C04LedgerManager:
         }
         MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
-    def list_all_uploaded_asset_ids(self) -> set[str]:
-        uploaded: set[str] = set()
+    def list_all_uploaded_fingerprints(self) -> Tuple[set[str], set[str]]:
+        uploaded_ids: set[str] = set()
+        uploaded_hashes: set[str] = set()
         for db_file in sorted(DATA_C04_DIR.glob("C04_shutterstock_archive_*.db")):
             try:
-                conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+                conn = sqlite3.connect(f"file:{db_file.resolve()}?mode=ro", uri=True)
+                cols = {
+                    r[1] for r in conn.execute("PRAGMA table_info(c04_shutterstock_submissions)").fetchall()
+                }
+                sel_cols = ["b05_asset_id", "jpeg_sha256"]
+                for extra in ("b05_sha256", "tg_png_sha256", "phash_hex"):
+                    if extra in cols:
+                        sel_cols.append(extra)
                 rows = conn.execute(
-                    "SELECT b05_asset_id FROM c04_shutterstock_submissions WHERE submission_status IN ('FTPS_UPLOADED', 'SUBMITTED')"
+                    f"SELECT {', '.join(sel_cols)} FROM c04_shutterstock_submissions "
+                    "WHERE submission_status IN ('FTPS_UPLOADED', 'SUBMITTED')"
                 ).fetchall()
                 conn.close()
-                for (aid,) in rows:
-                    if aid:
-                        uploaded.add(str(aid))
+                for row in rows:
+                    if row[0]:
+                        uploaded_ids.add(str(row[0]).strip())
+                    for val in row[1:]:
+                        if val and str(val).strip():
+                            uploaded_hashes.add(str(val).strip().lower())
             except Exception:
                 continue
-        return uploaded
+        return uploaded_ids, uploaded_hashes
+
+    def list_all_uploaded_asset_ids(self) -> set[str]:
+        ids, _ = self.list_all_uploaded_fingerprints()
+        return ids
 
     def record_session_start(
         self,
@@ -210,8 +239,9 @@ class C04LedgerManager:
                 b05_telegram_file_id, jpeg_filename, jpeg_sha256, jpeg_size_mb,
                 pixel_dimensions, megapixels, shutterstock_desc_en,
                 shutterstock_keywords_csv, suggested_categories, ftps_remote_path,
-                redis_dedup_key, redis_shard_used, uploaded_at_utc, submission_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                redis_dedup_key, redis_shard_used, b05_sha256, tg_png_sha256, phash_hex,
+                uploaded_at_utc, submission_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 row["submission_id"],
@@ -230,6 +260,9 @@ class C04LedgerManager:
                 row.get("ftps_remote_path", ""),
                 row.get("redis_dedup_key", ""),
                 row.get("redis_shard_used", ""),
+                row.get("b05_sha256", ""),
+                row.get("tg_png_sha256", ""),
+                row.get("phash_hex", ""),
                 now_utc().isoformat(),
                 row.get("submission_status", "FTPS_UPLOADED"),
             ),
@@ -277,28 +310,26 @@ class C04LedgerManager:
 
 
 def _resolve_telegram_bot_token() -> str:
-    raw = os.getenv("TELEGRAM_ALL_KEY_JSON", "").strip()
-    if not raw:
-        return ""
+    """Mengesan token bot secara pintar dari ENV (GitHub Actions) atau .env.local melalui A03."""
     try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            for k in ("bot_token", "token", "TELEGRAM_BOT_TOKEN"):
-                if parsed.get(k):
-                    return str(parsed[k]).strip()
-            for v in parsed.values():
-                if isinstance(v, dict):
-                    for k in ("bot_token", "token"):
-                        if v.get(k):
-                            return str(v[k]).strip()
-        elif isinstance(parsed, list) and parsed:
-            first = parsed[0]
-            if isinstance(first, dict):
-                return str(first.get("bot_token") or first.get("token") or "").strip()
+        a03 = importlib.import_module("core.A03_telegram_channel_storage")
+        return str(a03.get_telegram_storage().bot_token).strip()
     except Exception:
         pass
+    env_tok = os.getenv("SSE_TG_BOT_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    raw = os.getenv("TELEGRAM_ALL_KEY_JSON", "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                bot_obj = parsed.get("bot")
+                if isinstance(bot_obj, dict) and bot_obj.get("bot_token"):
+                    return str(bot_obj["bot_token"]).strip()
+        except Exception:
+            pass
     return ""
-
 
 def fetch_pending_b05_candidates(
     limit: int,
@@ -310,7 +341,7 @@ def fetch_pending_b05_candidates(
     min_mp = float(cfg.get("MIN_MEGAPIXELS", "4.0"))
     redis_prefix = cfg.get("REDIS_DEDUP_PREFIX", "sse:c04:ss:uploaded:")
 
-    already_local = ledger.list_all_uploaded_asset_ids()
+    already_local, already_hashes = ledger.list_all_uploaded_fingerprints()
     r_mgr = None
     try:
         a01 = importlib.import_module("core.A01_redis_shard_manager")
@@ -350,8 +381,12 @@ def fetch_pending_b05_candidates(
         conn.close()
 
         for row in rows:
-            aid = str(row["asset_id"])
+            aid = str(row["asset_id"]).strip()
+            b05_sha = str(row["sha256_hash"] or "").strip().lower()
+            b05_phash = str(row["phash_hex"] or "").strip().lower()
             if aid in already_local:
+                continue
+            if (b05_sha and b05_sha in already_hashes) or (b05_phash and b05_phash in already_hashes):
                 continue
             if not str(row["telegram_file_id"] or "").strip():
                 continue
@@ -361,6 +396,10 @@ def fetch_pending_b05_candidates(
                     ex = r_mgr.exists_key(key=f"{redis_prefix}{aid}")
                     if ex.get("ok") and int(ex.get("data") or 0) > 0:
                         continue
+                    if b05_sha:
+                        ex_sha = r_mgr.exists_key(key=f"{redis_prefix}sha:{b05_sha}")
+                        if ex_sha.get("ok") and int(ex_sha.get("data") or 0) > 0:
+                            continue
                 except Exception:
                     pass
 
@@ -377,37 +416,33 @@ def download_master_png_from_telegram(
     asset_row: Dict[str, Any],
     dest_dir: Path = TEMP_DIR,
 ) -> Path:
-    """Memuat turun dokumen PNG resolusi penuh dari Telegram & mengesahkan SHA-256."""
+    """Memuat turun dokumen PNG resolusi penuh dari Telegram melalui A03 & mengesahkan integriti imej."""
+    from PIL import Image
+
     dest_dir.mkdir(parents=True, exist_ok=True)
     aid = str(asset_row["asset_id"])
     file_id = str(asset_row["telegram_file_id"]).strip()
-    expected_sha = str(asset_row.get("sha256_hash") or "").strip().lower()
     out_path = dest_dir / f"{aid}_master.png"
 
-    bot_token = _resolve_telegram_bot_token()
-    if not bot_token:
-        raise RuntimeError("Token Telegram Bot tidak ditemui dalam TELEGRAM_ALL_KEY_JSON.")
-
-    api_url = f"https://api.telegram.org/bot{bot_token}/getFile?file_id={urllib.parse.quote(file_id)}"
-    with urllib.request.urlopen(api_url, timeout=30) as resp:
-        info = json.loads(resp.read().decode("utf-8"))
-
-    if not info.get("ok") or not info.get("result", {}).get("file_path"):
-        raise RuntimeError(f"Telegram getFile gagal untuk {aid}: {info}")
-
-    remote_path = info["result"]["file_path"]
-    dl_url = f"https://api.telegram.org/file/bot{bot_token}/{remote_path}"
-    with urllib.request.urlopen(dl_url, timeout=90) as dl_resp:
-        blob = dl_resp.read()
-
-    out_path.write_bytes(blob)
-    actual_sha = hashlib.sha256(blob).hexdigest().lower()
-    if expected_sha and actual_sha != expected_sha:
+    a03 = importlib.import_module("core.A03_telegram_channel_storage")
+    tg = a03.get_telegram_storage()
+    res = tg.download_by_file_id(
+        file_id=file_id,
+        dest_path=out_path,
+        expected_sha256=None,
+    )
+    if not res.get("ok") or not out_path.exists():
         out_path.unlink(missing_ok=True)
-        raise ValueError(f"SHA-256 tidak sepadan untuk {aid}: jangka={expected_sha[:16]}, dapat={actual_sha[:16]}")
+        raise RuntimeError(f"Muat turun Telegram A03 gagal untuk {aid}: {res.get('error')}")
+
+    try:
+        with Image.open(out_path) as im_chk:
+            im_chk.verify()
+    except Exception as img_exc:
+        out_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Fail PNG dari Telegram rosak untuk {aid}: {img_exc}") from img_exc
 
     return out_path
-
 
 if __name__ == "__main__":
     pol = load_c04_policy()

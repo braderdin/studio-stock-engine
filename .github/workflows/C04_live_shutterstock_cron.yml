@@ -1,0 +1,111 @@
+name: C04 - Live Shutterstock FTPS Pipeline (4x Daily MYT)
+
+on:
+  schedule:
+    # 01:10 MYT (17:10 UTC), 04:10 MYT (20:10 UTC), 10:10 MYT (02:10 UTC), 13:10 MYT (05:10 UTC)
+    - cron: '10 17,20,2,5 * * *'
+  workflow_dispatch:
+    inputs:
+      upload_count:
+        description: 'Bilangan gambar dimuat naik (boleh laras 10-20)'
+        required: false
+        default: '15'
+        type: string
+      dry_run:
+        description: 'Jalankan mod ujian tanpa muat naik FTPS sebenar'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: c04-live-shutterstock-pipeline
+  cancel-in-progress: false
+
+jobs:
+  shutterstock-ftps-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Configure Public DNS (1.1.1.1 & 8.8.8.8)
+        run: |
+          sudo bash -c 'printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /etc/resolv.conf'
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'requirements.txt'
+
+      - name: Install Lightweight Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir             python-dotenv rich tenacity Pillow piexif iptcinfo3             upstash-redis upstash-vector httpx requests
+
+      - name: Verify Masked Secrets Presence
+        env:
+          SHUTTERSTOCK_FTPS_HOST: ${{ secrets.SHUTTERSTOCK_FTPS_HOST }}
+          SHUTTERSTOCK_FTPS_PORT: ${{ secrets.SHUTTERSTOCK_FTPS_PORT }}
+          SHUTTERSTOCK_FTPS_USER: ${{ secrets.SHUTTERSTOCK_FTPS_USER }}
+          SHUTTERSTOCK_FTPS_PASSWORD: ${{ secrets.SHUTTERSTOCK_FTPS_PASSWORD }}
+          TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
+          REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
+        run: |
+          python3 - << 'PY'
+          import os
+          keys = [
+              "SHUTTERSTOCK_FTPS_HOST",
+              "SHUTTERSTOCK_FTPS_PORT",
+              "SHUTTERSTOCK_FTPS_USER",
+              "SHUTTERSTOCK_FTPS_PASSWORD",
+              "TELEGRAM_ALL_KEY_JSON",
+              "REDIS_MULTI_ACCOUNTS_JSON",
+          ]
+          for k in keys:
+              val = os.getenv(k, "")
+              status = "SET (*****)" if val.strip() else "MISSING"
+              print(f"{k}: {status}")
+              if not val.strip():
+                  raise SystemExit(f"Secret wajib tiada: {k}")
+          PY
+
+      - name: Run C04 Live Shutterstock Master Engine
+        env:
+          SHUTTERSTOCK_FTPS_HOST: ${{ secrets.SHUTTERSTOCK_FTPS_HOST }}
+          SHUTTERSTOCK_FTPS_PORT: ${{ secrets.SHUTTERSTOCK_FTPS_PORT }}
+          SHUTTERSTOCK_FTPS_USER: ${{ secrets.SHUTTERSTOCK_FTPS_USER }}
+          SHUTTERSTOCK_FTPS_PASSWORD: ${{ secrets.SHUTTERSTOCK_FTPS_PASSWORD }}
+          TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
+          REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
+          VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          C04_UPLOAD_COUNT: ${{ github.event.inputs.upload_count || '15' }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            EXTRA_ARGS="--dry-run"
+          fi
+          python3 live-engine-shutterstock/C04_live_shutterstock_master_engine.py             --count "${C04_UPLOAD_COUNT}" ${EXTRA_ARGS}
+
+      - name: Commit & Push C04 Ledger Updates Only
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/C04/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(c04): update shutterstock FTPS submission ledger [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          else
+            echo "Tiada perubahan baharu pada data/C04/."
+          fi

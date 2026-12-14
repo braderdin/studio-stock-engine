@@ -7,12 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       upload_count:
-        description: 'Bilangan gambar dimuat naik (boleh laras 10-20)'
+        description: 'Bilangan gambar dimuat naik (boleh laras 1-20)'
         required: false
         default: '15'
         type: string
       dry_run:
         description: 'Jalankan mod ujian tanpa muat naik FTPS sebenar'
+        required: false
+        default: false
+        type: boolean
+      auto_submit:
+        description: 'Auto-isi Category 1/2 & Illustration via CSV lalu tekan Submit'
         required: false
         default: false
         type: boolean
@@ -92,7 +97,10 @@ jobs:
         run: |
           EXTRA_ARGS=""
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            EXTRA_ARGS="--dry-run"
+            EXTRA_ARGS="${EXTRA_ARGS} --dry-run"
+          fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.auto_submit }}" = "true" ]; then
+            EXTRA_ARGS="${EXTRA_ARGS} --auto-submit"
           fi
           python3 live-engine-shutterstock/C04_live_shutterstock_master_engine.py             --count "${C04_UPLOAD_COUNT}" ${EXTRA_ARGS}
 

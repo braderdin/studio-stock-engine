@@ -364,7 +364,8 @@ def fetch_pending_b05_candidates(
         rows = conn.execute(
             """
             SELECT a.asset_id, a.title_en, a.description_en, a.hashtags_en,
-                   a.pixel_dimensions, a.megapixels, a.sha256_hash, a.phash_hex,
+                   a.final_prompt_en, a.art_medium_style, a.lora_used, a.aspect_ratio,
+                   a.credit_line, a.pixel_dimensions, a.megapixels, a.sha256_hash, a.phash_hex,
                    p.telegram_channel_id, p.telegram_message_id, p.telegram_file_id
               FROM b05_master_assets a
               JOIN b05_cloud_pointers p ON p.asset_id = a.asset_id
@@ -410,52 +411,124 @@ def fetch_pending_b05_candidates(
     return candidates
 
 
+class TelethonBatchSession:
+    """Pengurus muat turun pintar: Bot API HTTPS sebagai laluan utama (sifar FloodWait),
+    dengan sandaran Telethon MTProto hanya jika fail > 19 MB."""
+
+    def __init__(self) -> None:
+        self._loop: Any = None
+        self._client: Any = None
+        self._mtproto_ready: bool = False
+        self._entity_cache: Dict[str, Any] = {}
+        self._tg_storage: Any = None
+
+    def __enter__(self) -> "TelethonBatchSession":
+        a03 = importlib.import_module("core.A03_telegram_channel_storage")
+        self._tg_storage = a03.get_telegram_storage()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._client is not None and self._loop is not None:
+            try:
+                self._loop.run_until_complete(self._client.disconnect())
+            except Exception:
+                pass
+        if self._loop is not None:
+            try:
+                self._loop.close()
+            except Exception:
+                pass
+
+    def _ensure_mtproto(self) -> bool:
+        if self._mtproto_ready:
+            return True
+        import asyncio
+        from telethon import TelegramClient
+        from telethon.sessions import MemorySession
+
+        api_app = self._tg_storage.config.get("api_app", {})
+        api_id = int(api_app.get("api_id") or 0)
+        api_hash = str(api_app.get("api_hash") or "").strip()
+        if not api_id or not api_hash:
+            return False
+        try:
+            self._loop = asyncio.new_event_loop()
+            self._client = TelegramClient(MemorySession(), api_id, api_hash, loop=self._loop)
+            self._loop.run_until_complete(self._client.start(bot_token=self._tg_storage.bot_token))
+            self._mtproto_ready = True
+            return True
+        except Exception as mt_exc:
+            log_c01(f"Info: MTProto tidak tersedia ({mt_exc}).")
+            return False
+
+    def download_asset_png(self, asset_row: Dict[str, Any], dest_dir: Path = TEMP_DIR) -> Path:
+        import time
+        from PIL import Image
+
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        aid = str(asset_row["asset_id"])
+        file_id = str(asset_row.get("telegram_file_id") or "").strip()
+        msg_id_str = str(asset_row.get("telegram_message_id") or "").strip()
+        out_path = dest_dir / f"{aid}_master.png"
+
+        last_err = "Tidak diketahui"
+        for attempt in range(1, 4):
+            out_path.unlink(missing_ok=True)
+            try:
+                if file_id:
+                    res = self._tg_storage.download_by_file_id(
+                        file_id=file_id,
+                        dest_path=out_path,
+                        expected_sha256=None,
+                    )
+                    if res.get("ok") and out_path.exists():
+                        with Image.open(out_path) as im_chk:
+                            im_chk.verify()
+                        return out_path
+                    last_err = str(res.get("error") or "Bot API gagal")
+                else:
+                    last_err = "telegram_file_id kosong"
+
+                # Sandaran MTProto hanya jika Bot API gagal (cth: fail > 20 MB)
+                if msg_id_str.isdigit() and self._ensure_mtproto():
+                    chat_id_raw = str(asset_row.get("telegram_channel_id") or "").strip() or None
+                    target = self._tg_storage.resolve_channel(
+                        channel_alias="storage_01",
+                        chat_id_override=chat_id_raw,
+                    )
+                    cid_key = str(target["chat_id"]).strip()
+                    peer_id: Any = int(cid_key) if cid_key.lstrip("-").isdigit() else cid_key
+
+                    async def _pull_mt() -> Optional[str]:
+                        if cid_key not in self._entity_cache:
+                            self._entity_cache[cid_key] = await self._client.get_input_entity(peer_id)
+                        msg = await self._client.get_messages(self._entity_cache[cid_key], ids=int(msg_id_str))
+                        if not msg or not getattr(msg, "media", None):
+                            return None
+                        saved = await self._client.download_media(msg, file=str(out_path))
+                        return str(saved) if saved else None
+
+                    saved_file = self._loop.run_until_complete(_pull_mt())
+                    if saved_file and out_path.exists():
+                        with Image.open(out_path) as im_chk:
+                            im_chk.verify()
+                        return out_path
+            except Exception as exc:
+                last_err = str(exc)
+
+            if attempt < 3:
+                time.sleep(2 * attempt)
+
+        out_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Muat turun Telegram gagal untuk {aid}: {last_err}")
+
 def download_master_png_from_telegram(
     asset_row: Dict[str, Any],
     dest_dir: Path = TEMP_DIR,
 ) -> Path:
-    """Memuat turun media asal dari saluran Telegram melalui Telethon MTProto sahaja."""
-    import time
-    from PIL import Image
-
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    aid = str(asset_row["asset_id"])
-    msg_id_str = str(asset_row.get("telegram_message_id") or "").strip()
-    if not msg_id_str.isdigit():
-        raise ValueError(f"telegram_message_id tidak sah untuk {aid}: {msg_id_str!r}")
-
-    msg_id = int(msg_id_str)
-    chat_id_raw = str(asset_row.get("telegram_channel_id") or "").strip() or None
-    out_path = dest_dir / f"{aid}_master.png"
-
-    a03 = importlib.import_module("core.A03_telegram_channel_storage")
-    tg = a03.get_telegram_storage()
-
-    last_err = "Tidak diketahui"
-    for attempt in range(1, 4):
-        out_path.unlink(missing_ok=True)
-        res = tg.download_by_message_id(
-            message_id=msg_id,
-            dest_path=out_path,
-            channel_alias="storage_01",
-            chat_id_override=chat_id_raw,
-            expected_sha256=None,
-        )
-        if res.get("ok") and out_path.exists():
-            try:
-                with Image.open(out_path) as im_chk:
-                    im_chk.verify()
-                return out_path
-            except Exception as img_exc:
-                last_err = f"Fail PNG rosak: {img_exc}"
-        else:
-            last_err = str(res.get("error") or "MTProto gagal")
-
-        if attempt < 3:
-            time.sleep(2 * attempt)
-
-    out_path.unlink(missing_ok=True)
-    raise RuntimeError(f"Muat turun Telegram MTProto gagal untuk {aid} (msg_id={msg_id}): {last_err}")
+    """Memuat turun satu aset melalui TelethonBatchSession."""
+    with TelethonBatchSession() as session:
+        return session.download_asset_png(asset_row, dest_dir=dest_dir)
 
 if __name__ == "__main__":
     pol = load_c04_policy()

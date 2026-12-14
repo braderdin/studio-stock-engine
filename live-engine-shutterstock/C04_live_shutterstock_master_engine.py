@@ -35,15 +35,18 @@ load_dotenv(PROJECT_ROOT / ".env.local")
 
 from C01_b05_catalog_telegram_fetcher import (  # noqa: E402
     C04LedgerManager,
+    DATA_C04_DIR,
     TEMP_DIR,
-    download_master_png_from_telegram,
+    TelethonBatchSession,
     fetch_pending_b05_candidates,
     load_c04_policy,
 )
 from C02_jpeg_metadata_synthesizer import (  # noqa: E402
     convert_png_to_shutterstock_jpeg,
+    export_shutterstock_csv,
     synthesize_shutterstock_metadata,
 )
+from C05_shutterstock_portal_submitter import auto_submit_shutterstock_portal  # noqa: E402
 from C03_shutterstock_ftps_uploader import (  # noqa: E402
     upload_jpeg_via_ftps,
     verify_ftps_connection,
@@ -70,7 +73,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _resolve_batch_count(cli_count: Optional[int], policy: Dict[str, str], dry_run: bool) -> int:
-    min_b = int(policy.get("MIN_BATCH_COUNT", "10"))
+    min_b = int(policy.get("MIN_BATCH_COUNT", "1"))
     max_b = int(policy.get("MAX_BATCH_COUNT", "20"))
     default_b = int(policy.get("DEFAULT_BATCH_COUNT", "15"))
 
@@ -80,8 +83,6 @@ def _resolve_batch_count(cli_count: Optional[int], policy: Dict[str, str], dry_r
         env_raw = os.getenv("C04_UPLOAD_COUNT", "").strip()
         raw_val = int(env_raw) if env_raw.isdigit() else default_b
 
-    if dry_run:
-        return max(1, min(raw_val, max_b))
     return max(min_b, min(raw_val, max_b))
 
 
@@ -100,6 +101,7 @@ def run_shutterstock_batch(
     requested_count: Optional[int] = None,
     use_llm: bool = False,
     dry_run: bool = False,
+    auto_submit: bool = False,
 ) -> Dict[str, Any]:
     t0 = time.monotonic()
     policy = load_c04_policy()
@@ -156,114 +158,142 @@ def run_shutterstock_batch(
     uploaded_cnt = 0
     skipped_cnt = 0
     failed_cnt = 0
+    csv_records: list[Dict[str, Any]] = []
 
-    for idx, asset in enumerate(candidates, 1):
-        elapsed_min = (time.monotonic() - t0) / 60.0
-        if elapsed_min >= max_minutes:
-            log_c04(f"Had masa runner {max_minutes} minit dicapai; henti batch dengan selamat.")
-            break
+    with TelethonBatchSession() as tg_batch:
+        for idx, asset in enumerate(candidates, 1):
+            elapsed_min = (time.monotonic() - t0) / 60.0
+            if elapsed_min >= max_minutes:
+                log_c04(f"Had masa runner {max_minutes} minit dicapai; henti batch dengan selamat.")
+                break
 
-        aid = str(asset["asset_id"])
-        png_tmp: Optional[Path] = None
-        jpg_tmp: Optional[Path] = None
+            aid = str(asset["asset_id"])
+            png_tmp: Optional[Path] = None
+            jpg_tmp: Optional[Path] = None
 
-        try:
-            log_c04(f"[{idx}/{len(candidates)}] Memproses {aid} ({asset.get('title_en')})...")
-            png_tmp = download_master_png_from_telegram(asset, dest_dir=TEMP_DIR)
-            tg_png_sha = _sha256_file(png_tmp)
-            b05_sha = str(asset.get("sha256_hash") or "").strip().lower()
-            b05_phash = str(asset.get("phash_hex") or "").strip().lower()
+            try:
+                log_c04(f"[{idx}/{len(candidates)}] Memproses {aid} ({asset.get('title_en')})...")
+                png_tmp = tg_batch.download_asset_png(asset, dest_dir=TEMP_DIR)
+                tg_png_sha = _sha256_file(png_tmp)
+                b05_sha = str(asset.get("sha256_hash") or "").strip().lower()
+                b05_phash = str(asset.get("phash_hex") or "").strip().lower()
 
-            _, known_hashes = ledger.list_all_uploaded_fingerprints()
-            if tg_png_sha in known_hashes or (b05_sha and b05_sha in known_hashes):
-                skipped_cnt += 1
-                log_c04(f"LANGKAU PENDUA HASH: {aid} sudah pernah dimuat naik sebelum ini.")
-                continue
+                _, known_hashes = ledger.list_all_uploaded_fingerprints()
+                if tg_png_sha in known_hashes or (b05_sha and b05_sha in known_hashes):
+                    skipped_cnt += 1
+                    log_c04(f"LANGKAU PENDUA HASH: {aid} sudah pernah dimuat naik sebelum ini.")
+                    continue
 
-            meta = synthesize_shutterstock_metadata(asset, policy=policy, use_llm=use_llm)
-            jpg_name = f"braderdin_studio_{aid}.jpg"
-            jpg_tmp = TEMP_DIR / jpg_name
+                meta = synthesize_shutterstock_metadata(asset, policy=policy, use_llm=use_llm)
+                jpg_name = f"braderdin_studio_{aid}.jpg"
+                jpg_tmp = TEMP_DIR / jpg_name
 
-            conv_info = convert_png_to_shutterstock_jpeg(
-                png_path=png_tmp,
-                out_jpeg_path=jpg_tmp,
-                meta=meta,
-                policy=policy,
-            )
-            jpg_sha = _sha256_file(jpg_tmp)
+                conv_info = convert_png_to_shutterstock_jpeg(
+                    png_path=png_tmp,
+                    out_jpeg_path=jpg_tmp,
+                    meta=meta,
+                    policy=policy,
+                )
+                jpg_sha = _sha256_file(jpg_tmp)
 
-            if dry_run:
-                log_c04(
-                    f"[DRY-RUN] Sedia muat naik: {jpg_name} | {conv_info['pixel_dimensions']} "
-                    f"({conv_info['megapixels']} MP, {conv_info['jpeg_size_mb']} MB, {conv_info['dpi']} DPI) | "
-                    f"Desc={len(meta['description_en'])} aksara | KW={len(meta['keywords'])} tag"
+                if dry_run:
+                    log_c04(
+                        f"[DRY-RUN] Sedia muat naik: {jpg_name} | {conv_info['pixel_dimensions']} "
+                        f"({conv_info['megapixels']} MP, {conv_info['jpeg_size_mb']} MB, {conv_info['dpi']} DPI) | "
+                        f"Desc ({len(meta['description_en'])} aksara): {meta['description_en']} | "
+                        f"KW={len(meta['keywords'])} tag | Cat={meta['categories_csv']}"
+                    )
+                    uploaded_cnt += 1
+                    continue
+
+                ftps_res = upload_jpeg_via_ftps(local_jpeg_path=jpg_tmp, remote_filename=jpg_name)
+                dedup_key = f"{redis_prefix}{aid}"
+                redis_shard_used = ""
+
+                if r_mgr is not None:
+                    try:
+                        set_res = r_mgr.set_value(
+                            key=dedup_key,
+                            value=f"{session_id}|{jpg_name}|{ftps_res['remote_path']}",
+                            ex=redis_ttl_sec,
+                        )
+                        redis_shard_used = str(set_res.get("shard") or "")
+                        for h_val in {b05_sha, tg_png_sha, jpg_sha}:
+                            if h_val:
+                                r_mgr.set_value(
+                                    key=f"{redis_prefix}sha:{h_val}",
+                                    value=f"{aid}|{jpg_name}",
+                                    ex=redis_ttl_sec,
+                                )
+                    except Exception:
+                        redis_shard_used = ""
+
+                ledger.record_submission(
+                    {
+                        "submission_id": f"sub_{aid}",
+                        "session_id": session_id,
+                        "b05_asset_id": aid,
+                        "b05_telegram_msg_id": str(asset.get("telegram_message_id") or ""),
+                        "b05_telegram_file_id": str(asset.get("telegram_file_id") or ""),
+                        "jpeg_filename": jpg_name,
+                        "jpeg_sha256": jpg_sha,
+                        "jpeg_size_mb": conv_info["jpeg_size_mb"],
+                        "pixel_dimensions": conv_info["pixel_dimensions"],
+                        "megapixels": conv_info["megapixels"],
+                        "shutterstock_desc_en": meta["description_en"],
+                        "shutterstock_keywords_csv": meta["keywords_csv"],
+                        "suggested_categories": meta["categories_csv"],
+                        "ftps_remote_path": ftps_res["remote_path"],
+                        "redis_dedup_key": dedup_key,
+                        "redis_shard_used": redis_shard_used,
+                        "b05_sha256": b05_sha,
+                        "tg_png_sha256": tg_png_sha,
+                        "phash_hex": b05_phash,
+                        "submission_status": "FTPS_UPLOADED",
+                    }
+                )
+                csv_records.append(
+                    {
+                        "jpeg_filename": jpg_name,
+                        "description_en": meta["description_en"],
+                        "keywords_csv": meta["keywords_csv"],
+                        "categories_csv": meta["categories_csv"],
+                    }
                 )
                 uploaded_cnt += 1
-                continue
+                log_c04(
+                    f"BERJAYA [{uploaded_cnt}/{len(candidates)}]: {jpg_name} -> {ftps_res['remote_path']} "
+                    f"({conv_info['jpeg_size_mb']} MB | {len(meta['keywords'])} KW)"
+                )
 
-            ftps_res = upload_jpeg_via_ftps(local_jpeg_path=jpg_tmp, remote_filename=jpg_name)
-            dedup_key = f"{redis_prefix}{aid}"
-            redis_shard_used = ""
+                if idx < len(candidates) and upload_delay > 0:
+                    time.sleep(upload_delay)
 
-            if r_mgr is not None:
-                try:
-                    set_res = r_mgr.set_value(
-                        key=dedup_key,
-                        value=f"{session_id}|{jpg_name}|{ftps_res['remote_path']}",
-                        ex=redis_ttl_sec,
-                    )
-                    redis_shard_used = str(set_res.get("shard") or "")
-                    for h_val in {b05_sha, tg_png_sha, jpg_sha}:
-                        if h_val:
-                            r_mgr.set_value(
-                                key=f"{redis_prefix}sha:{h_val}",
-                                value=f"{aid}|{jpg_name}",
-                                ex=redis_ttl_sec,
-                            )
-                except Exception:
-                    redis_shard_used = ""
+            except Exception as exc:
+                failed_cnt += 1
+                log_c04(f"[bold red]RALAT[/bold red] pada {aid}: {exc}")
+            finally:
+                if png_tmp is not None and png_tmp.exists():
+                    png_tmp.unlink(missing_ok=True)
+                if jpg_tmp is not None and jpg_tmp.exists():
+                    jpg_tmp.unlink(missing_ok=True)
 
-            ledger.record_submission(
-                {
-                    "submission_id": f"sub_{aid}",
-                    "session_id": session_id,
-                    "b05_asset_id": aid,
-                    "b05_telegram_msg_id": str(asset.get("telegram_message_id") or ""),
-                    "b05_telegram_file_id": str(asset.get("telegram_file_id") or ""),
-                    "jpeg_filename": jpg_name,
-                    "jpeg_sha256": jpg_sha,
-                    "jpeg_size_mb": conv_info["jpeg_size_mb"],
-                    "pixel_dimensions": conv_info["pixel_dimensions"],
-                    "megapixels": conv_info["megapixels"],
-                    "shutterstock_desc_en": meta["description_en"],
-                    "shutterstock_keywords_csv": meta["keywords_csv"],
-                    "suggested_categories": meta["categories_csv"],
-                    "ftps_remote_path": ftps_res["remote_path"],
-                    "redis_dedup_key": dedup_key,
-                    "redis_shard_used": redis_shard_used,
-                    "b05_sha256": b05_sha,
-                    "tg_png_sha256": tg_png_sha,
-                    "phash_hex": b05_phash,
-                    "submission_status": "FTPS_UPLOADED",
-                }
-            )
-            uploaded_cnt += 1
-            log_c04(
-                f"BERJAYA [{uploaded_cnt}/{len(candidates)}]: {jpg_name} -> {ftps_res['remote_path']} "
-                f"({conv_info['jpeg_size_mb']} MB | {len(meta['keywords'])} KW)"
-            )
+    if not dry_run and csv_records:
+        batch_csv = DATA_C04_DIR / f"C04_shutterstock_batch_{session_id}.csv"
+        latest_csv = DATA_C04_DIR / "C04_latest_shutterstock_upload.csv"
+        export_shutterstock_csv(csv_records, batch_csv)
+        export_shutterstock_csv(csv_records, latest_csv)
+        log_c04(f"Fail CSV Shutterstock dijana: {latest_csv.name} ({len(csv_records)} baris)")
 
-            if idx < len(candidates) and upload_delay > 0:
-                time.sleep(upload_delay)
-
-        except Exception as exc:
-            failed_cnt += 1
-            log_c04(f"[bold red]RALAT[/bold red] pada {aid}: {exc}")
-        finally:
-            if png_tmp is not None and png_tmp.exists():
-                png_tmp.unlink(missing_ok=True)
-            if jpg_tmp is not None and jpg_tmp.exists():
-                jpg_tmp.unlink(missing_ok=True)
+        env_auto = os.getenv("AUTO_SUBMIT_SHUTTERSTOCK", "").strip().lower() in ("1", "true", "yes")
+        pol_auto = policy.get("AUTO_SUBMIT_SHUTTERSTOCK", "false").strip().lower() in ("1", "true", "yes")
+        if auto_submit or env_auto or pol_auto:
+            log_c04("Menjalankan --auto-submit portal Shutterstock (CSV Category 1/2 + Illustration + Submit)...")
+            sub_res = auto_submit_shutterstock_portal(latest_csv, expected_count=len(csv_records))
+            if sub_res.get("ok"):
+                log_c04("[bold green]AUTO-SUBMIT BERJAYA:[/bold green] Semua aset dihantar ke barisan Pending.")
+            else:
+                log_c04(f"[bold yellow]AUTO-SUBMIT DITANGGUH:[/bold yellow] {sub_res.get('error')}")
 
     total_sec = round(time.monotonic() - t0, 2)
     if not dry_run:
@@ -307,11 +337,17 @@ def main() -> None:
         action="store_true",
         help="Uji aliran muat turun & sintesis JPEG/IPTC/XMP tanpa menghantar ke FTPS.",
     )
+    parser.add_argument(
+        "--auto-submit",
+        action="store_true",
+        help="Muat naik CSV Category 1/2 & Illustration lalu tekan Submit di portal Shutterstock.",
+    )
     args = parser.parse_args()
     run_shutterstock_batch(
         requested_count=args.count,
         use_llm=args.use_llm,
         dry_run=args.dry_run,
+        auto_submit=args.auto_submit,
     )
 
 

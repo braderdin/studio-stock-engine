@@ -141,8 +141,30 @@ BASE_SCENIC_KEYWORDS: List[str] = [
 ]
 
 
+def _to_clean_ascii(text: str) -> str:
+    """Menukarkan tanda baca khas UTF-8 kepada ASCII supaya tiada kerosakan aksara 'â€”' di IPTC."""
+    import unicodedata
+
+    replacements = {
+        "\u2014": " - ",
+        "\u2013": " - ",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2026": "...",
+        "\u00a0": " ",
+    }
+    s = str(text or "")
+    for k, v in replacements.items():
+        s = s.replace(k, v)
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+    return s
+
+
 def _clean_text(text: str) -> str:
-    txt = re.sub(r"#[A-Za-z0-9_]+", " ", str(text or ""))
+    txt = _to_clean_ascii(text)
+    txt = re.sub(r"#[A-Za-z0-9_]+", " ", txt)
     txt = re.sub(r"\(\d+:\d+\s*\|\s*\d+x\d+.*?\)", " ", txt)
     txt = BANNED_TERMS_RE.sub(" ", txt)
     txt = re.sub(r"\s+", " ", txt).strip(" ,.;:-")
@@ -151,35 +173,41 @@ def _clean_text(text: str) -> str:
 
 def _build_commercial_description(
     asset_row: Dict[str, Any],
-    min_chars: int = 115,
-    max_chars: int = 195,
+    min_chars: int = 140,
+    max_chars: int = 198,
 ) -> str:
-    """Membina 1 ayat deskripsi Inggeris bersih (115-195 aksara) tanpa #, nama pelukis, atau AI."""
-    title = _clean_text(str(asset_row.get("title_en") or "Scenic Landscape Painting"))
+    """Membina deskripsi visual komersial 140-198 aksara ASCII bersih daripada final_prompt_en."""
+    title = _clean_text(str(asset_row.get("title_en") or "Scenic Landscape Artwork"))
     title = re.sub(r"\s+\d+$", "", title).strip()
-    medium = _clean_text(str(asset_row.get("art_medium_style") or "textured oil painting on canvas"))
-    raw_prompt = _clean_text(str(asset_row.get("final_prompt_en") or asset_row.get("description_en") or ""))
+    medium = _clean_text(str(asset_row.get("art_medium_style") or "Impasto oil painting on canvas"))
+    raw_prompt = _clean_text(str(asset_row.get("final_prompt_en") or ""))
 
-    first_clause = raw_prompt.split(".")[0].strip() if raw_prompt else ""
-    first_clause = re.sub(
-        r"^(thick\s+impasto|impasto|classical\s+luminist|atmospheric\s+watercolor|palette\s+knife|scenic\s+comic|vibrant|a\s+wide\s+panoramic|a\s+vertical\s+composition\s+of)\s+[^,]+,\s*(depicting|portraying|featuring|capturing|focusing\s+on)\s+",
+    sentences = [s.strip() for s in raw_prompt.split(".") if len(s.strip()) > 20]
+    lead = sentences[0] if sentences else ""
+    lead = re.sub(
+        r"^(thick\s+impasto|impasto|classical\s+luminist|atmospheric\s+watercolor|palette\s+knife|scenic\s+comic|vibrant|a\s+wide\s+panoramic|a\s+vertical\s+composition\s+of|an\s+upright\s+composition\s+showcases)\s+[^,]+,\s*(depicting|portraying|featuring|capturing|focusing\s+on)\s+",
         "",
-        first_clause,
+        lead,
         flags=re.IGNORECASE,
     ).strip()
 
-    if first_clause:
-        candidate = f"{medium} depicting {first_clause[0].lower() + first_clause[1:]}"
+    if lead:
+        candidate = f"{medium} depicting {lead[0].lower() + lead[1:]}"
     else:
-        candidate = f"{medium} depicting {title.lower()} with rich atmospheric light and natural depth"
+        candidate = f"{medium} depicting {title.lower()} with layered atmospheric light and rich surface brushwork"
+
+    if len(candidate) < min_chars and len(sentences) > 1:
+        extra_clause = sentences[1]
+        if len(candidate) + len(extra_clause) + 2 <= max_chars:
+            candidate = candidate.rstrip(".") + ". " + extra_clause
 
     candidate = re.sub(r"\s+", " ", candidate).strip(" ,.;:-")
     if candidate:
         candidate = candidate[0].upper() + candidate[1:]
 
-    suffix = " with rich surface texture and harmonious natural colors."
-    if len(candidate) < min_chars and len(candidate) + len(suffix) <= max_chars:
-        candidate = candidate.rstrip(".") + suffix
+    tail_addon = " with rich texture, depth, and natural light."
+    if len(candidate) < min_chars and len(candidate) + len(tail_addon) <= max_chars:
+        candidate = candidate.rstrip(".") + tail_addon
 
     if len(candidate) > max_chars:
         cut = candidate[: max_chars - 1]
@@ -194,12 +222,19 @@ def _build_commercial_description(
 
 def _build_commercial_keywords(
     asset_row: Dict[str, Any],
-    min_kw: int = 34,
-    max_kw: int = 40,
+    min_kw: int = 50,
+    max_kw: int = 50,
 ) -> List[str]:
-    """Menjana 34-40 kata kunci komersial huruf kecil tanpa '#' dan tanpa pendua."""
+    """Menjana tepat 50 kata kunci komersial unik (mengutamakan semua #hashtag & nisbah aspek)."""
     seen: set[str] = set()
     keywords: List[str] = []
+
+    stop_words = {
+        "the", "and", "with", "from", "over", "into", "under", "vista", "that",
+        "this", "which", "where", "while", "through", "across", "below", "above",
+        "depicting", "rendered", "completely", "devoid", "inspired", "work",
+        "curated", "medium", "origin", "editorial", "visualarchive", "braderdinstudio",
+    }
 
     def add_kw(raw: str) -> None:
         cleaned = _clean_text(raw).lower()
@@ -207,13 +242,35 @@ def _build_commercial_keywords(
         cleaned = re.sub(r"\s+", " ", cleaned)
         if not cleaned or len(cleaned) < 3 or len(cleaned) > 32:
             return
-        if cleaned in {"the", "and", "with", "from", "over", "into", "under", "vista"}:
+        if cleaned in stop_words:
             return
         if cleaned not in seen and len(keywords) < max_kw:
             seen.add(cleaned)
             keywords.append(cleaned)
 
-    # 1. Ekstrak daripada tajuk dan prompt bersih
+    # 1. Ekstrak SEMUA hashtag komersial daripada B05 sebagai keutamaan tertinggi
+    raw_tags = str(asset_row.get("hashtags_en") or "")
+    for tag in re.findall(r"#([A-Za-z0-9_]+)", raw_tags):
+        if tag.lower() in {"visualarchive", "braderdinstudio"}:
+            continue
+        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", tag)
+        add_kw(spaced)
+
+    # 2. Ekstrak kata kunci orientasi & nisbah aspek (cth: 4:3, 16:9, 3:4, 1:1)
+    ratio_str = str(asset_row.get("aspect_ratio") or "").strip()
+    ratio_kw_map = {
+        "1:1": ["square format", "square composition"],
+        "4:3": ["horizontal format", "standard landscape"],
+        "3:2": ["horizontal format", "wide landscape"],
+        "16:9": ["widescreen", "panoramic view", "horizontal format"],
+        "3:4": ["vertical format", "portrait orientation"],
+        "2:3": ["vertical format", "tall composition"],
+        "9:16": ["vertical format", "tall banner"],
+    }
+    for r_kw in ratio_kw_map.get(ratio_str, ["scenic composition"]):
+        add_kw(r_kw)
+
+    # 3. Tajuk & gaya medium lukisan
     title_clean = _clean_text(str(asset_row.get("title_en") or ""))
     for token in re.findall(r"[A-Za-z]{3,}", title_clean):
         add_kw(token)
@@ -225,58 +282,44 @@ def _build_commercial_keywords(
             for kw in kw_list:
                 add_kw(kw)
 
-    # 2. Ekstrak daripada hashtags asal B05 (tanpa simbol #)
-    raw_tags = str(asset_row.get("hashtags_en") or "")
-    for tag in re.findall(r"#([A-Za-z0-9_]+)", raw_tags):
-        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", tag)
-        add_kw(spaced)
-
-    # 3. Ekstrak kata nama pemandangan utama daripada prompt
+    # 4. Kata nama pemandangan daripada final_prompt_en
     prompt_clean = _clean_text(str(asset_row.get("final_prompt_en") or "")).lower()
     scene_vocab = [
-        "mountain",
-        "mountains",
-        "alpine lake",
-        "waterfall",
-        "cascading water",
-        "forest",
-        "pine trees",
-        "river",
-        "stream",
-        "stone bridge",
-        "valley",
-        "cliff",
-        "coastal",
-        "ocean waves",
-        "twilight",
-        "golden hour",
-        "sunset",
-        "sunrise",
-        "mist",
-        "fog",
-        "clouds",
-        "storm sky",
-        "autumn foliage",
-        "snow peaks",
-        "meadow",
-        "canyon",
-        "mossy rocks",
-        "water reflection",
-        "bamboo",
-        "desert dunes",
+        "mountain", "mountains", "alpine lake", "waterfall", "cascading water",
+        "forest", "pine trees", "river", "stream", "stone bridge", "valley",
+        "cliff", "coastal", "ocean waves", "twilight", "golden hour", "sunset",
+        "sunrise", "mist", "fog", "clouds", "storm sky", "autumn foliage",
+        "snow peaks", "meadow", "canyon", "mossy rocks", "water reflection",
+        "bamboo", "desert dunes", "wildflowers", "hills", "countryside", "harbor",
+        "architecture", "stone archway", "cavern", "grotto", "moonlight", "sunbeams",
     ]
     for phrase in scene_vocab:
         if phrase in prompt_clean or phrase.split()[0] in prompt_clean:
             add_kw(phrase)
 
-    # 4. Lengkapkan sehingga sekurang-kurangnya min_kw dengan kata kunci seni komersial
-    for fallback_kw in BASE_SCENIC_KEYWORDS:
-        if len(keywords) >= min_kw:
+    for token in re.findall(r"[a-z]{4,}", prompt_clean):
+        if len(keywords) >= max_kw:
+            break
+        add_kw(token)
+
+    # 5. Padatkan tepat sehingga 50/50 kata kunci dengan terma tinggi Shutterstock
+    high_value_suggestions = [
+        "illustration", "artwork", "background", "design", "art", "painting",
+        "canvas", "colorful", "scenic", "landscape", "nature", "tranquil",
+        "serene", "atmosphere", "atmospheric", "natural beauty", "outdoor",
+        "environment", "wall art", "home decor", "horizon", "light",
+        "reflection", "vibrant", "depth", "perspective", "peaceful",
+        "panoramic", "texture", "rich colors", "dramatic sky", "fine art painting",
+        "artistic background", "decorative art", "gallery print", "modern wall art",
+        "impressionist style", "brushstroke texture", "natural scenery", "scenic view",
+        "contemporary painting", "creative illustration", "art print", "interior decor",
+    ]
+    for fallback_kw in high_value_suggestions + BASE_SCENIC_KEYWORDS:
+        if len(keywords) >= max_kw:
             break
         add_kw(fallback_kw)
 
     return keywords[:max_kw]
-
 
 def _try_local_llm_enrichment(
     asset_row: Dict[str, Any],
@@ -384,6 +427,7 @@ def synthesize_shutterstock_metadata(
         categories = [cat1, "Nature"]
 
     title_short = _clean_text(str(asset_row.get("title_en") or "Scenic Artwork"))[:70]
+    credit_en = str(asset_row.get("credit_line") or cfg.get("CREDIT_LINE_EN") or "Visual Archive by Braderdin Studio").strip()
     return {
         "title_en": title_short,
         "description_en": desc_en,
@@ -391,6 +435,8 @@ def synthesize_shutterstock_metadata(
         "keywords_csv": ", ".join(keywords),
         "categories": categories,
         "categories_csv": ",".join(categories),
+        "credit_line": credit_en,
+        "aspect_ratio": str(asset_row.get("aspect_ratio") or ""),
     }
 
 
@@ -409,7 +455,7 @@ def _inject_xmp_packet(jpeg_path: Path, meta: Dict[str, Any], credit_line: str) 
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
         'xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/">'
-        f"<photoshop:Headline>{title_xml}</photoshop:Headline>"
+        f"<photoshop:Headline>{title_xml}</photoshop:Headline><photoshop:Credit>{credit_xml}</photoshop:Credit>"
         '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">'
         f"{title_xml}</rdf:li></rdf:Alt></dc:title>"
         '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">'
@@ -444,7 +490,7 @@ def convert_png_to_shutterstock_jpeg(
     cfg = policy or {}
     quality = int(cfg.get("JPEG_QUALITY", "96"))
     target_dpi = int(cfg.get("TARGET_DPI", "300"))
-    credit_line = cfg.get("CREDIT_LINE_EN", "Visual Archive by Braderdin Studio")
+    credit_line = str(meta.get("credit_line") or cfg.get("CREDIT_LINE_EN") or "Visual Archive by Braderdin Studio").strip()
 
     out_jpeg_path.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(png_path) as im:
@@ -508,6 +554,39 @@ def convert_png_to_shutterstock_jpeg(
         "jpeg_size_mb": size_mb,
         "dpi": target_dpi,
     }
+
+
+
+def export_shutterstock_csv(records: List[Dict[str, Any]], csv_path: Path) -> Path:
+    """Menjana fail CSV rasmi Shutterstock untuk 1-klik muat naik kolum Category 1/2 & Illustration."""
+    import csv
+
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    headers = [
+        "Filename",
+        "Description",
+        "Keywords",
+        "Categories",
+        "Editorial",
+        "Mature content",
+        "Illustration",
+    ]
+    with csv_path.open("w", encoding="utf-8", newline="") as fp:
+        writer = csv.writer(fp)
+        writer.writerow(headers)
+        for rec in records:
+            writer.writerow(
+                [
+                    rec["jpeg_filename"],
+                    rec["description_en"],
+                    rec["keywords_csv"],
+                    rec["categories_csv"],
+                    "no",
+                    "no",
+                    "yes",
+                ]
+            )
+    return csv_path
 
 
 if __name__ == "__main__":

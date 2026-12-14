@@ -212,6 +212,31 @@ class VectorCreativePulseBridge:
             "atmospheric landscape painting forest river sky reflection",
         ]
         for q_text in probe_queries:
+            q_sg = getattr(self.mgr, "query_scatter_gather", None)
+            if callable(q_sg):
+                try:
+                    sg_res = q_sg(data_text=q_text, top_k=6, include_metadata=True, namespace=VECTOR_NAMESPACE)
+                    hits = sg_res.get("matches") or [] if isinstance(sg_res, dict) else []
+                    for h in hits:
+                        if not isinstance(h, dict):
+                            continue
+                        meta = h.get("metadata") or h
+                        doc_id = str(h.get("id") or meta.get("id") or "")
+                        exp_str = str(meta.get("expires_at_utc") or "")
+                        if exp_str:
+                            try:
+                                exp_dt = datetime.fromisoformat(exp_str.replace("Z", "+00:00"))
+                                if exp_dt < now_dt and doc_id:
+                                    expired_ids.append(doc_id)
+                                    continue
+                            except Exception:
+                                pass
+                        theme_note = str(meta.get("theme_summary") or meta.get("title_en") or "").strip()
+                        if theme_note and theme_note not in recent_summaries:
+                            recent_summaries.append(theme_note)
+                    continue
+                except Exception:
+                    pass
             for fn_name in ("query_text", "search", "query", "similarity_search"):
                 fn = getattr(self.mgr, fn_name, None)
                 if not callable(fn):
@@ -246,6 +271,13 @@ class VectorCreativePulseBridge:
                     continue
 
         if expired_ids:
+            del_rec_fn = getattr(self.mgr, "delete_record", None)
+            if callable(del_rec_fn):
+                for exp_id in set(expired_ids):
+                    try:
+                        del_rec_fn(record_id=exp_id, namespace=VECTOR_NAMESPACE)
+                    except Exception:
+                        pass
             for del_fn_name in ("delete", "delete_ids", "remove"):
                 del_fn = getattr(self.mgr, del_fn_name, None)
                 if callable(del_fn):
@@ -273,6 +305,19 @@ class VectorCreativePulseBridge:
             "namespace": VECTOR_NAMESPACE,
             "expires_at_utc": expires_at,
         }
+        upsert_rec_fn = getattr(self.mgr, "upsert_record", None)
+        if callable(upsert_rec_fn):
+            try:
+                res = upsert_rec_fn(
+                    record_id=doc_id,
+                    data_text=theme_summary,
+                    metadata=full_meta,
+                    namespace=VECTOR_NAMESPACE,
+                )
+                if isinstance(res, dict) and res.get("ok"):
+                    return True, expires_at
+            except Exception:
+                pass
         candidate_names = ["upsert_text", "upsert", "add_text", "index_document", "upsert_vector", "store_text"]
         for attr in dir(self.mgr):
             if not attr.startswith("_") and any(k in attr.lower() for k in ("upsert", "add", "insert", "index", "store")):

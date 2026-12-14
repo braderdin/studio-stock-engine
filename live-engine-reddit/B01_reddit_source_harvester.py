@@ -152,6 +152,14 @@ class RedisDedupBridge:
 
     def detect_active_account_label(self, key_hint: str = "") -> str:
         """Mengenal pasti nama/alias akaun Upstash Redis yang sedang digunakan."""
+        get_acct = getattr(self.mgr, "get_shard_account", None)
+        if callable(get_acct):
+            try:
+                info = get_acct(key_hint or "default")
+                if isinstance(info, dict) and info.get("shard_label"):
+                    return str(info["shard_label"])
+            except Exception:
+                pass
         for attr in ("active_account", "current_account", "account_name", "shard_name"):
             val = getattr(self.mgr, attr, None)
             if isinstance(val, str) and val.strip():
@@ -236,6 +244,14 @@ class RedisDedupBridge:
             return False, None
 
     def is_source_seen(self, redis_key: str) -> bool:
+        exists_fn = getattr(self.mgr, "exists_key", None)
+        if callable(exists_fn):
+            try:
+                res = exists_fn(key=redis_key)
+                if isinstance(res, dict) and res.get("ok"):
+                    return bool(int(res.get("data") or 0) > 0)
+            except Exception:
+                pass
         # Hanya semak kaedah bacaan nilai/kewujudan kunci sebenar (elak get_shard / get_account)
         exact_names = ("exists", "key_exists", "has_key", "is_duplicate", "check_dedup", "get_json", "get", "read_json")
         for fn_name in exact_names:
@@ -263,6 +279,16 @@ class RedisDedupBridge:
         ttl_sec = int(ttl_days * 86400)
         payload_str = json.dumps(metadata, ensure_ascii=False)
         acct_used = self.detect_active_account_label(redis_key)
+
+        set_val_fn = getattr(self.mgr, "set_value", None)
+        if callable(set_val_fn):
+            try:
+                res = set_val_fn(key=redis_key, value=metadata, ttl_seconds=ttl_sec)
+                if isinstance(res, dict) and res.get("ok"):
+                    lbl = str(res.get("shard_label") or res.get("account_alias") or acct_used)
+                    return True, lbl
+            except Exception:
+                pass
 
         candidate_names = ["set_with_ttl", "setex", "set_json", "set_key", "set", "mark_seen", "record_dedup"]
         for attr in dir(self.mgr):

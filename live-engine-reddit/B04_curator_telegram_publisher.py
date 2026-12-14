@@ -168,6 +168,16 @@ def run_unabridged_vlm_inspection(image_path: Path, instruction_en: str) -> str:
             rgb.save(probe_path, format="JPEG", quality=85)
 
         a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
+        direct_vlm = getattr(a05_mod, "vlm_ocr_single_image", None)
+        if callable(direct_vlm):
+            res = direct_vlm(
+                image_source=str(probe_path),
+                image_index=1,
+                lang="EN",
+                topic_hint=instruction_en[:240],
+                auto_unload=True,
+            )
+            return _extract_vlm_dict_text(res)
         targets: List[Any] = [a05_mod]
         for attr in dir(a05_mod):
             val = getattr(a05_mod, attr)

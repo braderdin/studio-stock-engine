@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -86,10 +87,15 @@ class VectorShardManager:
                     for pos, item in enumerate(parsed, start=1):
                         if isinstance(item, dict) and item.get("url") and item.get("token"):
                             idx = int(item.get("index", pos))
+                            alias = str(item.get("alias", f"vector-{idx:03d}"))
+                            clean_url = str(item["url"]).rstrip("/")
+                            host = urllib.parse.urlparse(clean_url).netloc
                             valid_accounts.append({
                                 "index": idx,
-                                "alias": str(item.get("alias", f"vector-{idx:03d}")),
-                                "url": str(item["url"]).rstrip("/"),
+                                "alias": alias,
+                                "host": host,
+                                "shard_label": f"{alias} ({host})" if host else alias,
+                                "url": clean_url,
                                 "token": str(item["token"]),
                             })
                     if valid_accounts:
@@ -104,10 +110,15 @@ class VectorShardManager:
                 url = env_data.get(f"UPSTASH_VECTOR_{fmt}_REST_URL", "").strip()
                 token = env_data.get(f"UPSTASH_VECTOR_{fmt}_REST_TOKEN", "").strip()
                 if url and token:
+                    alias = f"vector-{idx:03d}"
+                    clean_url = url.rstrip("/")
+                    host = urllib.parse.urlparse(clean_url).netloc
                     accounts.append({
                         "index": len(accounts) + 1,
-                        "alias": f"vector-{idx:03d}",
-                        "url": url.rstrip("/"),
+                        "alias": alias,
+                        "host": host,
+                        "shard_label": f"{alias} ({host})" if host else alias,
+                        "url": clean_url,
                         "token": token,
                     })
                     break
@@ -165,6 +176,8 @@ class VectorShardManager:
                         "ok": False,
                         "account_index": account["index"],
                         "account_alias": account["alias"],
+                        "account_host": account.get("host", ""),
+                        "shard_label": account.get("shard_label", account["alias"]),
                         "data": None,
                         "error": str(parsed_body["error"]),
                     }
@@ -173,6 +186,8 @@ class VectorShardManager:
                     "ok": True,
                     "account_index": account["index"],
                     "account_alias": account["alias"],
+                    "account_host": account.get("host", ""),
+                    "shard_label": account.get("shard_label", account["alias"]),
                     "data": result_val,
                     "error": None,
                 }
@@ -182,6 +197,8 @@ class VectorShardManager:
                 "ok": False,
                 "account_index": account["index"],
                 "account_alias": account["alias"],
+                "account_host": account.get("host", ""),
+                "shard_label": account.get("shard_label", account["alias"]),
                 "data": None,
                 "error": f"HTTP {e.code}: {err_detail}",
             }
@@ -190,6 +207,8 @@ class VectorShardManager:
                 "ok": False,
                 "account_index": account["index"],
                 "account_alias": account["alias"],
+                "account_host": account.get("host", ""),
+                "shard_label": account.get("shard_label", account["alias"]),
                 "data": None,
                 "error": str(e),
             }
@@ -309,6 +328,8 @@ class VectorShardManager:
                             enriched = dict(m)
                             enriched["account_index"] = res["account_index"]
                             enriched["account_alias"] = res["account_alias"]
+                            enriched["account_host"] = res.get("account_host", "")
+                            enriched["shard_label"] = res.get("shard_label", res["account_alias"])
                             merged_matches.append(enriched)
                 else:
                     errors.append({

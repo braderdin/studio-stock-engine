@@ -7,12 +7,15 @@ THINKING & CREATIVITY PROTOCOL:
 3. STRICT SUBJECT RULE:
    - ABSOLUTELY NO realistic humans, human faces, portraits, crowds, silhouettes of people, or human body parts.
    - If using COMIC or PIXEL_ART style LoRA, focus on enchanting environments, scenic architecture, mystical forests, waterfalls, or stylized nature vistas without realistic human figures.
-4. PREFERRED ARTISTIC THEMES (Prioritize these heavily):
+4. ZERO SIGNATURE & UNMARKED CANVAS RULE (CRITICAL):
+   - Completely ignore and strip out any mention of artist signatures, corner initials, monograms, inscriptions, dates, stamps, or museum plaques found in source excerpts or OCR notes.
+   - Every `final_prompt_en` MUST explicitly describe a clean, borderless, full-bleed composition completely free of any artist signature, monogram, corner initials, stamp, inscription, or text, with brushwork extending cleanly to all four edges.
+5. PREFERRED ARTISTIC THEMES (Prioritize these heavily):
    - Thick impasto oil paintings on textured canvas, palette-knife oil strokes, classical luminous landscape paintings, atmospheric watercolor & gouache vistas.
-   - Majestic tiered waterfalls, emerald alpine lakes with mirror reflections, misty mountain peaks at golden hour, dramatic storm clouds over valleys, ancient stone bridges over forest streams, tranquil twilight rivers.
-5. PROMPT ENGINEERING RULES (100% ENGLISH):
-   - Write each `final_prompt_en` as ONE vivid, cohesive English paragraph of 60 to 90 words (approx. 450-650 characters).
-   - Specify artistic medium & brushwork first, followed by primary scenic subject, midground/background depth, lighting quality, color harmony, and fine surface texture.
+   - Majestic tiered waterfalls, emerald alpine lakes with mirror reflections, misty mountain peaks at golden hour, dramatic storm clouds over valleys, ancient stone bridges over forest streams, tranquil twilight rivers, secluded coastal coves, snow-dusted pines, golden desert dunes.
+6. PROMPT ENGINEERING RULES (100% ENGLISH):
+   - Write each `final_prompt_en` as ONE vivid, cohesive English paragraph of 65 to 95 words (approx. 480-680 characters).
+   - Specify artistic medium & brushwork first, followed by primary scenic subject, midground/background depth, lighting quality, color harmony, fine surface texture, and end with clean unmarked full-bleed edges free of any signature or mark.
    - NEVER include buzzwords like "AI generated", "midjourney", "stable diffusion", "flux", "8k", or "hyperrealistic".
 
 OUTPUT FORMAT REQUIREMENT:
@@ -23,7 +26,7 @@ After your thinking process, output ONLY a valid JSON array of objects with thes
     "art_medium_style": "e.g. Impasto Oil Painting on Canvas / Atmospheric Watercolor / Scenic Comic Illustration",
     "style_lora_key": "NONE or COMIC or PIXEL_ART",
     "aspect_ratio": "One of 16:9, 9:16, 3:2, 2:3, 4:3, 3:4, 1:1",
-    "final_prompt_en": "60-90 word vivid English prompt paragraph without realistic humans",
-    "negative_prompt_en": "people, human, person, portrait, face, crowd, blurry, watermark, signature, text, low quality"
+    "final_prompt_en": "65-95 word vivid English prompt paragraph without realistic humans and explicitly free of any signature, monogram, or corner mark",
+    "negative_prompt_en": "artist signature, signature, signed, monogram, initials, autograph, stamp, seal, watermark, text, inscription, caption, border, frame, bottom scribble, handwriting, people, human, person, portrait, face, crowd, blurry, low quality"
   }
 ]

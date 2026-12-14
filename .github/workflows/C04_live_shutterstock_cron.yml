@@ -9,7 +9,7 @@ on:
       upload_count:
         description: 'Bilangan gambar dimuat naik (boleh laras 1-20)'
         required: false
-        default: '15'
+        default: '10'
         type: string
       dry_run:
         description: 'Jalankan mod ujian tanpa muat naik FTPS sebenar'
@@ -19,7 +19,7 @@ on:
       auto_submit:
         description: 'Auto-isi Category 1/2 & Illustration via CSV lalu tekan Submit'
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -44,17 +44,36 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: 'requirements.txt'
+          python-version: '3.12'
 
-      - name: Install Lightweight Dependencies
+      - name: Restore Shared Pip Cache (Same as B05)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-qwen35-prod-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-qwen35-prod-
+
+      - name: Cache Camoucat Browser & GeoIP Binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/camoucat
+            ~/.cache/camoufox
+          key: camoucat-browser-v159-linux
+
+      - name: Install C01-C05 Dependencies & Fetch Camoucat
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir             python-dotenv rich tenacity Pillow piexif iptcinfo3             upstash-redis upstash-vector httpx requests
+          pip install \
+            python-dotenv rich tenacity Pillow piexif iptcinfo3 ImageHash \
+            upstash-redis upstash-vector httpx requests \
+            telethon cryptg "camoufox[geoip]>=0.5.6"
+          python3 -m playwright install-deps firefox
+          camoufox fetch
 
       - name: Verify Masked Secrets Presence
         env:
@@ -93,13 +112,13 @@ jobs:
           REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
           VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
           SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
-          C04_UPLOAD_COUNT: ${{ github.event.inputs.upload_count || '15' }}
+          C04_UPLOAD_COUNT: ${{ github.event.inputs.upload_count || '10' }}
         run: |
           EXTRA_ARGS=""
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             EXTRA_ARGS="${EXTRA_ARGS} --dry-run"
           fi
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.auto_submit }}" = "true" ]; then
+          if [ "${{ github.event.inputs.dry_run }}" != "true" ] && [ "${{ github.event.inputs.auto_submit }}" != "false" ]; then
             EXTRA_ARGS="${EXTRA_ARGS} --auto-submit"
           fi
           python3 live-engine-shutterstock/C04_live_shutterstock_master_engine.py             --count "${C04_UPLOAD_COUNT}" ${EXTRA_ARGS}

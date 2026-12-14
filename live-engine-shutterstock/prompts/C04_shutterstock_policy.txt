@@ -1,7 +1,7 @@
 # ==============================================================================
 # C04 LIVE SHUTTERSTOCK FTPS PIPELINE POLICY (100% ENGLISH METADATA)
 # ==============================================================================
-DEFAULT_BATCH_COUNT=15
+DEFAULT_BATCH_COUNT=10
 MIN_BATCH_COUNT=1
 MAX_BATCH_COUNT=20
 MAX_RUNNER_MINUTES=55
@@ -18,4 +18,4 @@ FTPS_UPLOAD_DELAY_SEC=3.5
 REDIS_DEDUP_PREFIX=sse:c04:ss:uploaded:
 REDIS_DEDUP_TTL_DAYS=3650
 CREDIT_LINE_EN=Visual Archive by Braderdin Studio
-AUTO_SUBMIT_SHUTTERSTOCK=false
+AUTO_SUBMIT_SHUTTERSTOCK=true

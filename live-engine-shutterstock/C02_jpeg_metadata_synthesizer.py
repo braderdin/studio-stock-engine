@@ -234,6 +234,8 @@ def _build_commercial_keywords(
         "this", "which", "where", "while", "through", "across", "below", "above",
         "depicting", "rendered", "completely", "devoid", "inspired", "work",
         "curated", "medium", "origin", "editorial", "visualarchive", "braderdinstudio",
+        "near", "though", "hour", "covered", "spanning", "drifting", "rushing",
+        "vertical format", "portrait orientation", "horizontal format", "square format",
     }
 
     def add_kw(raw: str) -> None:

@@ -131,71 +131,62 @@ def dump_c05_diagnostics(page: Any, tag: str = "c05_error") -> None:
 
 
 def _attach_csv_via_modal_or_chooser(page: Any, csv_path: Path) -> bool:
-    """Menangani muat naik CSV sama ada terus via filechooser atau melalui modal dialog Shutterstock."""
+    """Menangani aliran 2-langkah modal Upload CSV Shutterstock dengan selector tepat data-testid."""
     abs_csv = str(csv_path.resolve())
 
-    # 1. Klik butang 'Upload CSV' pada bar alat portfolio
-    upload_csv_btn = page.locator('button:has-text("Upload CSV"), [role="button"]:has-text("Upload CSV"), :text-is("Upload CSV")').first
-    upload_csv_btn.scroll_into_view_if_needed()
-    human_delay(1.0, 2.2)
+    # Tutup banner cookie OneTrust jika menghalang skrin
+    try:
+        cookie_btn = page.locator("#onetrust-accept-btn-handler").first
+        if cookie_btn.is_visible(timeout=1500):
+            cookie_btn.click()
+            human_delay(0.8, 1.5)
+    except Exception:
+        pass
+
+    # Langkah 1: Klik butang ikon bar alat (data-testid="csv-upload") untuk buka modal
+    toolbar_csv_btn = page.locator('button[data-testid="csv-upload"]').first
+    if toolbar_csv_btn.count() == 0:
+        toolbar_csv_btn = page.locator('button:has-text("Upload CSV"), [data-testid="csv-upload"]').first
+
+    toolbar_csv_btn.scroll_into_view_if_needed()
+    human_delay(1.0, 2.0)
 
     try:
-        with page.expect_file_chooser(timeout=5000) as fc_info:
-            upload_csv_btn.click()
-        fc_info.value.set_files(abs_csv)
-        log_c05("Fail CSV dilampirkan terus melalui filechooser.")
+        with page.expect_file_chooser(timeout=3500) as fc_direct:
+            toolbar_csv_btn.click()
+        fc_direct.value.set_files(abs_csv)
+        log_c05("Fail CSV dilampirkan terus melalui bar alat.")
         return True
     except Exception:
-        log_c05("Butang Upload CSV membuka modal dialog; mencari input fail dalam modal...")
+        log_c05("Modal 'Upload Metadata from CSV File' dibuka; menekan butang merah 'Upload CSV' dalam dialog...")
 
-    human_delay(1.5, 2.8)
+    human_delay(1.2, 2.2)
 
-    # 2. Cari <input type="file"> yang disuntik dalam modal dialog (walaupun tersembunyi)
+    # Langkah 2: Klik butang merah 'Upload CSV' di dalam modal dialog untuk buka filechooser
+    modal_csv_btn = page.locator(
+        'div[role="dialog"] button:has-text("Upload CSV"), '
+        'div[role="presentation"] button:has-text("Upload CSV")'
+    ).first
+
+    if modal_csv_btn.is_visible(timeout=5000):
+        try:
+            with page.expect_file_chooser(timeout=10000) as fc_modal:
+                modal_csv_btn.click()
+            fc_modal.value.set_files(abs_csv)
+            log_c05("Fail CSV berjaya dipilih melalui butang merah modal!")
+            return True
+        except Exception as exc:
+            log_c05(f"Info klik butang merah modal: {exc}")
+
+    # Sandaran: Semak <input type="file"> tersembunyi selepas modal terbuka
     file_inputs = page.locator('input[type="file"]')
     cnt = file_inputs.count()
     if cnt > 0:
-        target_idx = 0
-        for i in range(cnt):
-            acc = (file_inputs.nth(i).get_attribute("accept") or "").lower()
-            if "csv" in acc or "text" in acc:
-                target_idx = i
-                break
-        file_inputs.nth(target_idx).set_input_files(abs_csv)
-        log_c05(f"Fail CSV dilampirkan terus ke input[type=file] (indeks {target_idx}).")
-        human_delay(1.5, 3.0)
-
-        # Tekan butang pengesahan muat naik dalam modal jika ada
-        for confirm_sel in (
-            'div[role="dialog"] button:has-text("Upload")',
-            'div[role="dialog"] button:has-text("Apply")',
-            'div[role="dialog"] button:has-text("Save")',
-            'div[role="dialog"] button:has-text("Done")',
-        ):
-            btn = page.locator(confirm_sel).first
-            try:
-                if btn.is_visible(timeout=1500) and btn.is_enabled():
-                    btn.click()
-                    log_c05(f"Menekan butang pengesahan modal: {confirm_sel}")
-                    break
-            except Exception:
-                continue
-        return True
-
-    # 3. Cuba klik butang pilih fail di dalam dialog modal
-    modal_pick = page.locator(
-        'div[role="dialog"] button:has-text("Select"), '
-        'div[role="dialog"] button:has-text("Choose"), '
-        'div[role="dialog"] button:has-text("Browse")'
-    ).first
-    if modal_pick.is_visible(timeout=3000):
-        with page.expect_file_chooser(timeout=10000) as fc_modal:
-            modal_pick.click()
-        fc_modal.value.set_files(abs_csv)
-        log_c05("Fail CSV dilampirkan melalui butang modal dialog.")
+        file_inputs.last.set_input_files(abs_csv)
+        log_c05(f"Fail CSV dilampirkan terus ke input[type=file] (jumlah={cnt}).")
         return True
 
     return False
-
 
 def _notify_telegram_session_alert(message: str) -> None:
     """Menghantar amaran ke Telegram melalui A03 jika sesi Shutterstock tamat tempoh."""
@@ -417,15 +408,20 @@ def auto_submit_shutterstock_portal(
                 _notify_telegram_session_alert(f"⚠️ C05 Shutterstock: {err_msg}")
                 return {"ok": False, "error": err_msg}
 
-            log_c05("Sesi sah disahkan! Menyemak senarai aset dalam Not submitted...")
+            log_c05(f"Sesi sah disahkan! Menunggu {expected_count} aset muncul dalam Not submitted...")
             csv_ready = False
-            for attempt in range(1, 16):
-                if page.locator('button:has-text("Upload CSV"), :text-is("Upload CSV")').count() > 0:
+            for attempt in range(1, 19):
+                has_csv_btn = page.locator('button[data-testid="csv-upload"], :text-is("Upload CSV")').count() > 0
+                asset_cards = page.locator('[data-testid="asset-card"], input[type="checkbox"][aria-label^="select asset"]').count()
+                if has_csv_btn and asset_cards >= max(1, expected_count):
                     csv_ready = True
+                    log_c05(f"  {asset_cards}/{expected_count} aset sedia dalam Not submitted.")
                     break
-                log_c05(f"  Menunggu senarai aset [{attempt}/15]...")
+                log_c05(f"  Menunggu pengindeksan FTPS [{attempt}/18] ({asset_cards}/{expected_count} aset)...")
                 time.sleep(5)
                 page.reload(wait_until="load", timeout=60000)
+            if not csv_ready and page.locator('button[data-testid="csv-upload"]').count() > 0:
+                csv_ready = True
 
             if not csv_ready:
                 dump_c05_diagnostics(page, "c05_no_csv_btn")
@@ -436,31 +432,72 @@ def auto_submit_shutterstock_portal(
                 dump_c05_diagnostics(page, "c05_csv_attach_failed")
                 return {"ok": False, "error": "Gagal melampirkan fail CSV ke dalam modal Shutterstock."}
 
-            log_c05("Menunggu Shutterstock memproses metadata CSV (8 saat)...")
-            time.sleep(8)
+            log_c05("Menunggu Shutterstock memproses metadata CSV (12 saat)...")
+            time.sleep(12)
 
-            ready_btn = page.locator('button:has-text("Select Ready to Submit"), :text-is("Select Ready to Submit")').first
+            # Tutup dialog keputusan CSV jika terbuka
+            for close_sel in ('div[role="dialog"] button:has-text("Close")', 'div[role="dialog"] button:has-text("Done")'):
+                c_btn = page.locator(close_sel).first
+                try:
+                    if c_btn.is_visible(timeout=1500):
+                        c_btn.click()
+                        human_delay(1.0, 2.0)
+                except Exception:
+                    pass
+
+            ready_btn = page.locator('button[data-testid="select_ready_to_submit-button"], button:has-text("Select Ready to Submit")').first
             if ready_btn.is_visible(timeout=5000):
                 log_c05("Mengklik 'Select Ready to Submit'...")
                 ready_btn.click()
-                human_delay(2.0, 3.5)
-
-            submit_btn = page.locator('button:has-text("Submit")').last
-            submitted_ok = False
-            if submit_btn.is_visible(timeout=5000) and submit_btn.is_enabled():
-                log_c05("Mengklik butang merah 'Submit'...")
-                submit_btn.click()
                 human_delay(2.5, 4.0)
 
-                confirm_sub = page.locator('div[role="dialog"] button:has-text("Submit")').first
-                try:
-                    if confirm_sub.is_visible(timeout=3000) and confirm_sub.is_enabled():
-                        log_c05("Mengesahkan dialog serahan akhir...")
-                        confirm_sub.click()
-                        human_delay(3.0, 5.0)
-                except Exception:
-                    pass
-                submitted_ok = True
+            # Pastikan sekurang-kurangnya 1 aset ditandakan (checkbox checked)
+            if page.locator('input[type="checkbox"]:checked').count() == 0:
+                first_cb = page.locator('input[type="checkbox"][aria-label^="select asset"]').first
+                if first_cb.count() > 0:
+                    first_cb.check(force=True)
+                    human_delay(1.0, 2.0)
+
+            submit_btn = page.locator('button:has(p:text-is("Submit")), button:text-is("Submit")').last
+            if submit_btn.count() == 0:
+                submit_btn = page.locator('button:has-text("Submit"):not([data-testid="select_ready_to_submit-button"])').last
+
+            submitted_ok = False
+            if submit_btn.is_visible(timeout=5000) and submit_btn.is_enabled():
+                submit_btn.scroll_into_view_if_needed()
+                human_delay(1.0, 2.0)
+                log_c05("Mengklik butang merah 'Submit'...")
+                submit_btn.click()
+                human_delay(3.0, 5.0)
+
+                # Semak jika ada dialog pengesahan serahan
+                for dlg_sel in (
+                    'div[role="dialog"] button:has-text("Submit")',
+                    'div[role="dialog"] button:has-text("Confirm")',
+                    'div[role="dialog"] button:has-text("Yes")',
+                ):
+                    confirm_sub = page.locator(dlg_sel).first
+                    try:
+                        if confirm_sub.is_visible(timeout=2000) and confirm_sub.is_enabled():
+                            log_c05(f"Mengesahkan dialog serahan ({dlg_sel})...")
+                            confirm_sub.click()
+                            human_delay(3.0, 5.0)
+                            break
+                    except Exception:
+                        continue
+
+                # Pantau sehingga toast berjaya muncul atau tab 'Not submitted (0)' dikemas kini (had 25 saat)
+                for chk_idx in range(1, 13):
+                    time.sleep(2)
+                    body_txt = page.inner_text("body").lower()
+                    if (
+                        "submitted successfully" in body_txt
+                        or "not submitted (0)" in body_txt
+                        or "there are no assets to display" in body_txt
+                    ):
+                        submitted_ok = True
+                        log_c05(f"Pengesahan serahan Shutterstock diterima (semakan ke-{chk_idx}).")
+                        break
 
             # SLIDING SESSION: Simpan semula semua kuki & localStorage terkini ke Upstash Redis
             refreshed_state = context.storage_state()

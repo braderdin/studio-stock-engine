@@ -130,6 +130,25 @@ def sanitize_zero_ai_text(text: str, forbidden_terms: List[str]) -> str:
     return cleaned
 
 
+def _extract_vlm_dict_text(res: Any) -> str:
+    if isinstance(res, str):
+        return res.strip()
+    if isinstance(res, dict):
+        for k in ("text", "response", "output", "content", "description", "ocr_text", "analysis", "caption", "result"):
+            val = res.get(k)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        ignore_keys = {"ok", "status", "error", "model", "device", "backend", "elapsed_sec", "image_path"}
+        str_vals = [
+            v.strip()
+            for k, v in res.items()
+            if k not in ignore_keys and isinstance(v, str) and len(v.strip()) > 15
+        ]
+        if str_vals:
+            return max(str_vals, key=len)
+    return ""
+
+
 def run_unabridged_vlm_inspection(image_path: Path, instruction_en: str) -> str:
     """Menjalankan VLM (`core.A05`) dalam Bahasa Inggeris tanpa memotong hasil analisis."""
     a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
@@ -146,15 +165,12 @@ def run_unabridged_vlm_inspection(image_path: Path, instruction_en: str) -> str:
         if not callable(vlm_fn):
             return ""
         res = vlm_fn(
-            image_path=image_path,
+            image_path=str(image_path),
             prompt=instruction_en,
             auto_unload=True,
         )
-        if isinstance(res, dict):
-            full_text = str(res.get("text") or res.get("description") or res.get("ocr_text") or "").strip()
-            # DILARANG memotong teks VLM — pulangkan 100% penuh
-            return full_text
-        return str(res or "").strip()
+        # DILARANG memotong teks VLM — pulangkan 100% penuh
+        return _extract_vlm_dict_text(res)
     finally:
         unload_fn = getattr(vlm, "unload", None)
         if callable(unload_fn):

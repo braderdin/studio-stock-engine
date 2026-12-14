@@ -3,6 +3,6 @@
   "active_db": "B05_reddit_archive_001.db",
   "shard_number": 1,
   "max_size_mb": 30.0,
-  "current_size_mb": 0.086,
-  "updated_at_utc": "2026-12-14T10:38:23.873934+00:00"
+  "current_size_mb": 0.129,
+  "updated_at_utc": "2026-12-14T13:56:33.108357+00:00"
 }

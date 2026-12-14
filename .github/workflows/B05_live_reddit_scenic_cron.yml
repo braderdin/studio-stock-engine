@@ -21,7 +21,7 @@ name: "B05 - Live Reddit Scenic Art Production (4x Daily MYT)"
       thinking_tokens:
         description: "Bajet token berfikir LLM (5000 - 6500)"
         required: false
-        default: "6000"
+        default: "5000"
         type: string
 
 permissions:
@@ -107,7 +107,7 @@ jobs:
           VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
           TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
           INPUT_BATCH_COUNT: ${{ github.event.inputs.batch_count || '10' }}
-          INPUT_THINKING_TOKENS: ${{ github.event.inputs.thinking_tokens || '6000' }}
+          INPUT_THINKING_TOKENS: ${{ github.event.inputs.thinking_tokens || '5000' }}
         run: |
           mkdir -p /tmp/sse_vault_ephemeral data/B05 temp
           python3 live-engine-reddit/B05_live_reddit_master_engine.py \

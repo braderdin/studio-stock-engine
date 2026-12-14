@@ -35,7 +35,7 @@ jobs:
   b05-scenic-production:
     name: "B05 Production (Reddit/Art -> 4x Upscale -> Telegram -> SQLite)"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 240
 
     steps:
       - name: "1. Nyahsekat DNS Runner (Guna Cloudflare 1.1.1.1 & Google 8.8.8.8)"

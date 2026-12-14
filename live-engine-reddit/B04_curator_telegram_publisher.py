@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -150,31 +151,92 @@ def _extract_vlm_dict_text(res: Any) -> str:
 
 
 def run_unabridged_vlm_inspection(image_path: Path, instruction_en: str) -> str:
-    """Menjalankan VLM (`core.A05`) dalam Bahasa Inggeris tanpa memotong hasil analisis."""
-    a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
-    vlm_getter = next(
-        (getattr(a05_mod, a) for a in dir(a05_mod) if a.startswith("get_") and callable(getattr(a05_mod, a))),
-        None,
-    )
-    vlm: Any = vlm_getter() if callable(vlm_getter) else getattr(a05_mod, "a05_vlm_ocr", a05_mod)
+    """Menjalankan VLM (`core.A05`) atas salinan ringan 512px & memulangkan teks English 100% penuh."""
+    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    probe_fd, probe_name = tempfile.mkstemp(prefix="b04_vlm_512_", suffix=".jpg", dir=str(TEMP_DIR))
+    import os as _os
+    _os.close(probe_fd)
+    probe_path = Path(probe_name)
+
     try:
-        vlm_fn = next(
-            (getattr(vlm, m) for m in ("analyze_image", "describe_image", "ocr_image", "infer_image") if hasattr(vlm, m)),
-            None,
-        )
+        with Image.open(image_path) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            scale = min(1.0, 512.0 / float(max(w, h)))
+            if scale < 1.0:
+                rgb = rgb.resize((max(64, int(round(w * scale))), max(64, int(round(h * scale)))), Image.Resampling.LANCZOS)
+            rgb.save(probe_path, format="JPEG", quality=85)
+
+        a05_mod: Any = importlib.import_module("core.A05_vlm_ocr_engine")
+        targets: List[Any] = [a05_mod]
+        for attr in dir(a05_mod):
+            val = getattr(a05_mod, attr)
+            if attr.startswith("get_") and callable(val):
+                try:
+                    targets.insert(0, val())
+                except Exception:
+                    pass
+            elif isinstance(val, type) and getattr(val, "__module__", "") == a05_mod.__name__:
+                try:
+                    targets.append(val())
+                except Exception:
+                    pass
+
+        vlm_obj: Any = targets[0]
+        vlm_fn: Optional[Any] = None
+        preferred_names = ("analyze_image", "describe_image", "ocr_image", "infer_image", "extract_text", "inspect_image", "run_vlm", "caption_image")
+        for tgt in targets:
+            for m in preferred_names:
+                fn = getattr(tgt, m, None)
+                if callable(fn):
+                    vlm_obj, vlm_fn = tgt, fn
+                    break
+            if vlm_fn is not None:
+                break
+        if vlm_fn is None:
+            for tgt in targets:
+                for attr in dir(tgt):
+                    if attr.startswith("_") or attr.startswith("get_") or attr == "unload":
+                        continue
+                    fn = getattr(tgt, attr, None)
+                    if callable(fn) and any(k in attr.lower() for k in ("vlm", "ocr", "analy", "describ", "inspect", "caption", "extract", "infer")):
+                        vlm_obj, vlm_fn = tgt, fn
+                        break
+                if vlm_fn is not None:
+                    break
+
         if not callable(vlm_fn):
             return ""
-        res = vlm_fn(
-            image_path=str(image_path),
-            prompt=instruction_en,
-            auto_unload=True,
-        )
-        # DILARANG memotong teks VLM — pulangkan 100% penuh
-        return _extract_vlm_dict_text(res)
+        try:
+            kw_all = {
+                "image_path": str(probe_path),
+                "img_path": str(probe_path),
+                "path": str(probe_path),
+                "image": str(probe_path),
+                "prompt": instruction_en,
+                "question": instruction_en,
+                "instruction": instruction_en,
+                "auto_unload": True,
+            }
+            try:
+                sig = inspect.signature(vlm_fn)
+                params = sig.parameters
+                if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                    res = vlm_fn(**kw_all)
+                else:
+                    filtered = {k: v for k, v in kw_all.items() if k in params}
+                    res = vlm_fn(**filtered) if filtered else vlm_fn(str(probe_path), instruction_en)
+            except Exception:
+                res = vlm_fn(str(probe_path), instruction_en)
+            # DILARANG memotong teks VLM — pulangkan 100% penuh
+            return _extract_vlm_dict_text(res)
+        finally:
+            unload_fn = getattr(vlm_obj, "unload", None)
+            if callable(unload_fn):
+                unload_fn()
     finally:
-        unload_fn = getattr(vlm, "unload", None)
-        if callable(unload_fn):
-            unload_fn()
+        if probe_path.exists():
+            probe_path.unlink(missing_ok=True)
 
 
 def build_clean_english_curation(
@@ -265,7 +327,7 @@ def embed_clean_archival_exif(img_path: Path, curation: Dict[str, str], credit_l
         }
         exif_bytes = piexif_mod.dump({"0th": zeroth_ifd})
         with Image.open(img_path) as im:
-            im.save(img_path, format="PNG", dpi=(300, 300), exif=exif_bytes, optimize=True)
+            im.save(img_path, format="PNG", dpi=(300, 300), exif=exif_bytes, compress_level=3)
     except Exception:
         pass
 
@@ -280,8 +342,19 @@ class TelegramArchiveBridge:
     @staticmethod
     def _resolve_manager(mod: Any) -> Any:
         for attr in dir(mod):
-            if attr.startswith("get_") and callable(getattr(mod, attr)):
-                return getattr(mod, attr)()
+            val = getattr(mod, attr)
+            if attr.startswith("get_") and callable(val):
+                try:
+                    return val()
+                except Exception:
+                    pass
+        for attr in dir(mod):
+            val = getattr(mod, attr)
+            if isinstance(val, type) and getattr(val, "__module__", "") == mod.__name__:
+                try:
+                    return val()
+                except Exception:
+                    pass
         for attr in dir(mod):
             val = getattr(mod, attr)
             if not attr.startswith("_") and not isinstance(val, type) and hasattr(val, "__dict__"):
@@ -407,15 +480,43 @@ class RedisMetadataIndexBridge:
     def save_compact_asset_index(self, redis_key: str, compact_payload: Dict[str, Any]) -> Tuple[bool, str]:
         acct = self.detect_account_label(redis_key)
         encoded = json.dumps(compact_payload, ensure_ascii=False, separators=(",", ":"))
-        for fn_name in ("set_json", "set_key", "set"):
+        candidate_names = ["set_json", "set_key", "set", "set_with_ttl", "setex", "put_json", "save_json"]
+        for attr in dir(self.mgr):
+            if not attr.startswith("_") and any(k in attr.lower() for k in ("set", "put", "save", "write")):
+                if attr not in candidate_names:
+                    candidate_names.append(attr)
+
+        kw_pool = {
+            "key": redis_key,
+            "redis_key": redis_key,
+            "value": encoded,
+            "data": compact_payload,
+            "payload": encoded,
+            "ttl": 15552000,
+            "ttl_sec": 15552000,
+            "ex": 15552000,
+        }
+        for fn_name in candidate_names:
             fn = getattr(self.mgr, fn_name, None)
             if not callable(fn):
                 continue
             try:
-                fn(redis_key, encoded)
-                return True, acct
+                sig = inspect.signature(fn)
+                params = sig.parameters
+                if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                    res = fn(**kw_pool)
+                else:
+                    filtered = {k: v for k, v in kw_pool.items() if k in params}
+                    res = fn(**filtered) if filtered else fn(redis_key, encoded)
+                if res is not False:
+                    return True, acct
             except Exception:
-                continue
+                try:
+                    res = fn(redis_key, encoded)
+                    if res is not False:
+                        return True, acct
+                except Exception:
+                    continue
         return False, acct
 
 

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import Future, ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -540,31 +541,19 @@ def run_b05_master_pipeline(
             raise RuntimeError("B02 gagal menjana calon prompt Bahasa Inggeris.")
 
         # ======================================================================
-        # FASA 2: ALIRAN STREAMING "SIAP 1 GAMBAR -> TERUS MUAT NAIK" (B03 -> B04 -> DB)
+        # FASA 2: ALIRAN STREAMING BERTINDIH ("SIAP 1 GAMBAR -> TERUS MUAT NAIK")
+        # B04 (VLM + Telegram + Jeda 3.5s) berjalan selari semasa B03 menjana imej seterusnya
         # ======================================================================
-        log_b05(f"FASA 2: Memulakan aliran streaming satu demi satu untuk {len(candidates)} calon visual...")
-        for idx, cand in enumerate(candidates, start=1):
-            elapsed_now = time.perf_counter() - t_start
-            if elapsed_now >= max_runner_sec:
-                log_b05(
-                    f"PENGAWAL MASA: Masa larian mencapai {elapsed_now:.1f}s (had {max_runner_sec:.0f}s). "
-                    f"Berhenti secara selamat sebelum timeout runner."
-                )
-                break
+        log_b05(f"FASA 2: Memulakan aliran streaming bertindih untuk {len(candidates)} calon visual...")
 
-            log_b05(f"--- Kitaran Gambar [{idx}/{len(candidates)}] ({cand['aspect_ratio']} | {cand['concept_title_en']}) ---")
+        def _harvest_pending_b04(
+            task_tuple: Optional[Tuple[int, Dict[str, Any], Future[Dict[str, Any]]]],
+        ) -> None:
+            if task_tuple is None:
+                return
+            p_idx, p_cand, p_fut = task_tuple
             try:
-                rendered: Dict[str, Any] = b03_mod.render_and_upscale_candidate(
-                    candidate=cand,
-                    backend=backend,
-                    gemini_preview=gemini_preview,
-                )
-                published: Dict[str, Any] = b04_mod.curate_and_publish_asset(
-                    asset_info=rendered,
-                    skip_telegram=skip_telegram,
-                )
-
-                # Rekod serta-merta ke SQLite B05 selepas setiap gambar selesai dimuat naik
+                published: Dict[str, Any] = p_fut.result()
                 db_mgr.insert_published_asset(run_id, published)
                 completed_assets.append(published)
 
@@ -572,18 +561,55 @@ def run_b05_master_pipeline(
                 session_row["total_elapsed_sec"] = round(time.perf_counter() - t_start, 2)
                 db_mgr.upsert_run_session(session_row)
 
-                # Padam fail induk besar dari temp/ selepas berjaya disimpan di Telegram (kekalkan --gemini jika aktif)
                 if bool(cfg["cleanup_master_after_upload"]):
                     master_file = Path(str(published.get("master_image_path") or ""))
                     if master_file.exists():
                         master_file.unlink(missing_ok=True)
-
-            except Exception as item_exc:
-                err_msg = f"Item {idx} ({cand.get('prompt_id')}): {item_exc}"
-                errors_log.append({"item": str(idx), "error": str(item_exc)})
-                log_b05(f"[bold red]RALAT ITEM:[/bold red] {err_msg}")
+            except Exception as pub_exc:
+                err_msg = f"Item {p_idx} ({p_cand.get('prompt_id')}): {pub_exc}"
+                errors_log.append({"item": str(p_idx), "error": str(pub_exc)})
+                log_b05(f"[bold red]RALAT ARKIB B04:[/bold red] {err_msg}")
                 session_row["failed_count"] = len(errors_log)
                 db_mgr.upsert_run_session(session_row)
+
+        pending_b04: Optional[Tuple[int, Dict[str, Any], Future[Dict[str, Any]]]] = None
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="b04_stream") as b04_pool:
+            for idx, cand in enumerate(candidates, start=1):
+                elapsed_now = time.perf_counter() - t_start
+                if elapsed_now >= max_runner_sec:
+                    log_b05(
+                        f"PENGAWAL MASA: Masa larian mencapai {elapsed_now:.1f}s (had {max_runner_sec:.0f}s). "
+                        f"Berhenti secara selamat sebelum timeout runner."
+                    )
+                    break
+
+                log_b05(f"--- Kitaran Gambar [{idx}/{len(candidates)}] ({cand['aspect_ratio']} | {cand['concept_title_en']}) ---")
+                try:
+                    rendered: Dict[str, Any] = b03_mod.render_and_upscale_candidate(
+                        candidate=cand,
+                        backend=backend,
+                        gemini_preview=gemini_preview,
+                    )
+                    # Tuai hasil B04 gambar terdahulu & rekod ke SQLite sebelum hantar tugas B04 baharu
+                    _harvest_pending_b04(pending_b04)
+                    pending_b04 = None
+
+                    fut_b04: Future[Dict[str, Any]] = b04_pool.submit(
+                        b04_mod.curate_and_publish_asset,
+                        asset_info=rendered,
+                        skip_telegram=skip_telegram,
+                    )
+                    pending_b04 = (idx, cand, fut_b04)
+
+                except Exception as item_exc:
+                    err_msg = f"Item {idx} ({cand.get('prompt_id')}): {item_exc}"
+                    errors_log.append({"item": str(idx), "error": str(item_exc)})
+                    log_b05(f"[bold red]RALAT RENDER B03:[/bold red] {err_msg}")
+                    session_row["failed_count"] = len(errors_log)
+                    db_mgr.upsert_run_session(session_row)
+
+            # Selesaikan & rekod gambar terakhir yang sedang dimuat naik di latar belakang
+            _harvest_pending_b04(pending_b04)
 
         total_sec = round(time.perf_counter() - t_start, 2)
         final_status = "SUCCESS" if len(completed_assets) > 0 else "FAILED"

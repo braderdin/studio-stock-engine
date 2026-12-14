@@ -352,12 +352,13 @@ def render_and_upscale_candidate(
     )
     upscaled_raw_path = _extract_output_image_path(up_res, master_png)
 
-    # Pastikan dimensi sasaran tepat & DPI 300 terbenam pada fail induk PNG
+    # Kekalkan piksel asli 4x RealESRGAN jika sudah >= 4.0 MP; simpan PNG pantas (compress_level=3)
     with Image.open(upscaled_raw_path) as im_up:
         rgb_master = im_up.convert("RGB")
-        if rgb_master.size != (target_w, target_h):
+        cur_w, cur_h = rgb_master.size
+        if (cur_w * cur_h) < 4_000_000 and (cur_w, cur_h) != (target_w, target_h):
             rgb_master = rgb_master.resize((target_w, target_h), Image.Resampling.LANCZOS)
-        rgb_master.save(master_png, format="PNG", dpi=(dpi_val, dpi_val), optimize=True)
+        rgb_master.save(master_png, format="PNG", dpi=(dpi_val, dpi_val), compress_level=3)
 
     # Padam imej asas sementara supaya cakera kekal bersih
     if actual_base_path.exists() and actual_base_path != master_png:

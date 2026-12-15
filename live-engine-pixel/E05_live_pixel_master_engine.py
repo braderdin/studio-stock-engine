@@ -84,7 +84,7 @@ def load_e05_policy() -> Dict[str, Any]:
         "max_batch_count": 20,
         "llm_thinking_tokens": 6000,
         "max_db_size_mb": 30.0,
-        "max_runner_minutes": 90,
+        "max_runner_minutes": 240,
         "cleanup_temp_after_upload": True,
         "manifest_filename": "E05_active_manifest.json",
         "db_file_prefix": "E05_pixel_archive",

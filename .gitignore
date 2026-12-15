@@ -235,3 +235,4 @@ tools/data/Z97_flux_t2i_i2i_lora_upscale_test/
 tools/data/Z96_full_a01_to_a12_integration_test/
 !data/B05/*.db
 !data/B05/*.json
+data/C04/C05_shutterstock_state.json

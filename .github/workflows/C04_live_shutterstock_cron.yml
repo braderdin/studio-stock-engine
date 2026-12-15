@@ -3,7 +3,7 @@ name: C04 - Live Shutterstock FTPS Pipeline (4x Daily MYT)
 on:
   schedule:
     # 01:10 MYT (17:10 UTC), 04:10 MYT (20:10 UTC), 10:10 MYT (02:10 UTC), 13:10 MYT (05:10 UTC)
-    - cron: '10 17,20,2,5 * * *'
+#    - cron: '10 17,20,2,5 * * *'
   workflow_dispatch:
     inputs:
       upload_count:

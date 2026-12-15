@@ -59,6 +59,7 @@ jobs:
             ${{ runner.os }}-pip-qwen35-prod-
 
       - name: 5. Cache Camoucat Browser & GeoIP Binaries
+        id: cache-camoucat
         uses: actions/cache@v4
         with:
           path: |
@@ -67,6 +68,9 @@ jobs:
           key: camoucat-browser-v159-linux
 
       - name: 6. Install C01-C05 Dependencies & Fetch Camoucat
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python -m pip install --upgrade pip
           pip install \
@@ -74,7 +78,12 @@ jobs:
             upstash-redis upstash-vector httpx requests \
             telethon cryptg "camoufox[geoip]>=0.5.6"
           python3 -m playwright install-deps firefox
-          camoufox fetch
+          if [ "${{ steps.cache-camoucat.outputs.cache-hit }}" != "true" ] && [ -z "$(find ~/.cache/camoucat ~/.cache/camoufox -maxdepth 3 -type f 2>/dev/null | head -n 1)" ]; then
+            echo "Cache Camoucat kosong; memuat turun binari..."
+            camoufox fetch
+          else
+            echo "Cache Camoucat sudah tersedia; langkau panggilan GitHub API camoufox fetch."
+          fi
 
       - name: 7. Verify Masked Secrets Presence
         env:

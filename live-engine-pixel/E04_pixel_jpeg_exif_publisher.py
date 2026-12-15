@@ -264,10 +264,14 @@ def build_clean_photo_metadata(
         desc_cand = sanitize_zero_ai_text(desc_cand, forbidden)
 
     if len(desc_cand) > max_chars:
-        cut = desc_cand[: max_chars - 1]
-        if " " in cut:
-            cut = cut.rsplit(" ", 1)[0]
-        desc_cand = cut.rstrip(" ,.;:-") + "."
+        cut = desc_cand[:max_chars]
+        last_period = cut.rfind(".")
+        if last_period >= int(min_chars * 0.75):
+            desc_cand = cut[: last_period + 1]
+        else:
+            if " " in cut:
+                cut = cut.rsplit(" ", 1)[0]
+            desc_cand = cut.rstrip(" ,.;:-") + "."
     elif not desc_cand.endswith("."):
         desc_cand += "."
 

@@ -39,9 +39,9 @@ PHOTO_UPSCALER_MODEL_KEY = "upscale_realesrgan_photo"
 PHOTO_UPSCALER_FILENAME = "RealESRGAN_x4plus.safetensors"
 
 DEFAULT_UPSCALE_REPEATS: int = 1
-DEFAULT_TILE_SIZE: int = 256
+DEFAULT_TILE_SIZE: int = 512
 COMMERCIAL_MIN_MEGAPIXELS: float = 4.0
-DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(8, max(4, os.cpu_count() or 4)))))
+DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(16, max(4, os.cpu_count() or 4)))))
 
 
 # [PENANDA FUNGSI: D09_02_KELAS_ENJIN_REALESRGAN_PHOTO_UPSCALER]
@@ -405,6 +405,29 @@ def qwen_upscale_photo_4x(
         backend=backend,
     )
 
+
+
+# [PENANDA FUNGSI: D_TELEMETRY_TIMESTAMP_WRAPPER]
+def _wrap_timed_step(fn, tag: str):
+    import functools, time as _t
+    from datetime import datetime as _dt
+    if getattr(fn, "_has_timer_wrap", False):
+        return fn
+    @functools.wraps(fn)
+    def _wrapped(*args, **kwargs):
+        ts0 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts0}] [{tag}] Mula proses...", flush=True)
+        t0 = _t.perf_counter()
+        res = fn(*args, **kwargs)
+        dt_sec = _t.perf_counter() - t0
+        ts1 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        ok_flag = res.get("ok", True) if isinstance(res, dict) else True
+        print(f"[{ts1}] [{tag}] Selesai (ok={ok_flag} | {dt_sec:.2f}s)", flush=True)
+        return res
+    setattr(_wrapped, "_has_timer_wrap", True)
+    return _wrapped
+
+RealESRGANPhotoUpscaler.upscale_photo_4x = _wrap_timed_step(RealESRGANPhotoUpscaler.upscale_photo_4x, "D09-UPSCALE-PHOTO")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="D09: Enjin Upscaler 4x Foto Realistik (RealESRGAN_x4plus)")

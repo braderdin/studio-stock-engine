@@ -39,7 +39,7 @@ DEFAULT_I2I_STEPS: int = 8
 DEFAULT_I2I_CFG_SCALE: float = 1.0
 DEFAULT_I2I_STRENGTH: float = 0.65
 DEFAULT_I2I_SAMPLER: str = "euler"
-DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(8, max(4, os.cpu_count() or 4)))))
+DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(16, max(4, os.cpu_count() or 4)))))
 
 DEFAULT_NEGATIVE_PROMPT: str = (
     "blurry, low quality, distorted anatomy, extra fingers, watermark, signature, "
@@ -201,7 +201,7 @@ class QwenI2IVisionEditor:
                 "-o",
                 str(output_path),
             ]
-            if "--vae-tiling" in help_txt:
+            if "--vae-tiling" in help_txt and (int(width) * int(height)) >= 1048576:
                 cmd.append("--vae-tiling")
             if "--llm_vision" in help_txt:
                 cmd.extend(["--llm_vision", resolved["mmproj_qwen_vl"]])
@@ -506,6 +506,29 @@ def qwen_edit_image_vision(
         backend=backend,
     )
 
+
+
+# [PENANDA FUNGSI: D_TELEMETRY_TIMESTAMP_WRAPPER]
+def _wrap_timed_step(fn, tag: str):
+    import functools, time as _t
+    from datetime import datetime as _dt
+    if getattr(fn, "_has_timer_wrap", False):
+        return fn
+    @functools.wraps(fn)
+    def _wrapped(*args, **kwargs):
+        ts0 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts0}] [{tag}] Mula proses...", flush=True)
+        t0 = _t.perf_counter()
+        res = fn(*args, **kwargs)
+        dt_sec = _t.perf_counter() - t0
+        ts1 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        ok_flag = res.get("ok", True) if isinstance(res, dict) else True
+        print(f"[{ts1}] [{tag}] Selesai (ok={ok_flag} | {dt_sec:.2f}s)", flush=True)
+        return res
+    setattr(_wrapped, "_has_timer_wrap", True)
+    return _wrapped
+
+QwenI2IVisionEditor.edit_image_vision = _wrap_timed_step(QwenI2IVisionEditor.edit_image_vision, "D03-I2I")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="D03: Enjin Penyuntingan Imej Vision I2I Qwen3-VL")

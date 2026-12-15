@@ -487,7 +487,7 @@ def generate_qwen_turbo_on_space(payload_json: str) -> dict:
             "--diffusion-model", denoiser,
             "--llm", llm_te,
             "--vae", vae_f,
-            "--vae-tiling",
+            *(["--vae-tiling"] if (int(width) * int(height)) >= 1048576 else []),
             "--lora-model-dir", str(MODEL_CACHE_DIR),
             "--cfg-scale", f"{cfg_scale:.2f}",
             "--sampling-method", sampling_method,
@@ -803,5 +803,5 @@ with gr.Blocks(title="Qwen-Image-2.1-Turbo Engine (CPU Basic 16GB RAM + vCPU)") 
     unload_btn.click(fn=force_unload_now, outputs=status_box, api_name="unload")
     probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
 
-demo.queue(default_concurrency_limit=1, max_size=64)
+demo.queue(default_concurrency_limit=2, max_size=64)
 demo.launch(server_name="0.0.0.0", server_port=7860)

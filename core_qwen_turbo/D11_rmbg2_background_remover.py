@@ -48,7 +48,7 @@ RMBG2_VARIANTS: Dict[str, Dict[str, str]] = {
 }
 
 DEFAULT_RMBG2_VARIANT = "RMBG2_FP16"
-DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(8, max(4, os.cpu_count() or 4)))))
+DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(16, max(4, os.cpu_count() or 4)))))
 
 
 # [PENANDA FUNGSI: D11_02_KELAS_ENJIN_RMBG2_BACKGROUND_REMOVER]
@@ -396,6 +396,29 @@ def qwen_remove_bg_rmbg2(
         backend=backend,
     )
 
+
+
+# [PENANDA FUNGSI: D_TELEMETRY_TIMESTAMP_WRAPPER]
+def _wrap_timed_step(fn, tag: str):
+    import functools, time as _t
+    from datetime import datetime as _dt
+    if getattr(fn, "_has_timer_wrap", False):
+        return fn
+    @functools.wraps(fn)
+    def _wrapped(*args, **kwargs):
+        ts0 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts0}] [{tag}] Mula proses...", flush=True)
+        t0 = _t.perf_counter()
+        res = fn(*args, **kwargs)
+        dt_sec = _t.perf_counter() - t0
+        ts1 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        ok_flag = res.get("ok", True) if isinstance(res, dict) else True
+        print(f"[{ts1}] [{tag}] Selesai (ok={ok_flag} | {dt_sec:.2f}s)", flush=True)
+        return res
+    setattr(_wrapped, "_has_timer_wrap", True)
+    return _wrapped
+
+RMBG2BackgroundRemover.remove_background = _wrap_timed_step(RMBG2BackgroundRemover.remove_background, "D11-RMBG2")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="D11: Pembuang Latar Belakang Pantas RMBG-2.0 ONNX")

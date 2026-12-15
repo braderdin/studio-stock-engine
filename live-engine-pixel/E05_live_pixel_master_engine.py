@@ -449,7 +449,7 @@ def run_pixel_master_pipeline(
 
     req_count = batch_count if batch_count is not None else int(cfg["default_batch_count"])
     req_count = max(int(cfg["min_batch_count"]), min(int(cfg["max_batch_count"]), int(req_count)))
-    think_tok = int(thinking_tokens) if thinking_tokens is not None else int(cfg["llm_thinking_tokens"])
+    think_tok = int(thinking_tokens) if thinking_tokens is not None else (2200 if req_count <= 2 else int(cfg["llm_thinking_tokens"]))
     max_runner_sec = float(int(cfg["max_runner_minutes"]) * 60)
 
     dt_utc = now_utc()

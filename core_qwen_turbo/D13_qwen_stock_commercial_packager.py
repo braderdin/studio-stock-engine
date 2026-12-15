@@ -344,6 +344,29 @@ def qwen_package_commercial_stock(
     )
 
 
+
+# [PENANDA FUNGSI: D_TELEMETRY_TIMESTAMP_WRAPPER]
+def _wrap_timed_step(fn, tag: str):
+    import functools, time as _t
+    from datetime import datetime as _dt
+    if getattr(fn, "_has_timer_wrap", False):
+        return fn
+    @functools.wraps(fn)
+    def _wrapped(*args, **kwargs):
+        ts0 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts0}] [{tag}] Mula proses...", flush=True)
+        t0 = _t.perf_counter()
+        res = fn(*args, **kwargs)
+        dt_sec = _t.perf_counter() - t0
+        ts1 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        ok_flag = res.get("ok", True) if isinstance(res, dict) else True
+        print(f"[{ts1}] [{tag}] Selesai (ok={ok_flag} | {dt_sec:.2f}s)", flush=True)
+        return res
+    setattr(_wrapped, "_has_timer_wrap", True)
+    return _wrapped
+
+QwenStockCommercialPackager.package_asset = _wrap_timed_step(QwenStockCommercialPackager.package_asset, "D13-PACKAGER")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="D13: Pembungkus Aset Stok Komersial 300 DPI >= 4 MP")
     parser.add_argument("--dry-run", action="store_true", help="Papar status keupayaan Qwen Commercial Packager.")

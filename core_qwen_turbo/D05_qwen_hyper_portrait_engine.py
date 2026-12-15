@@ -48,7 +48,7 @@ DEFAULT_PORTRAIT_CFG_SCALE: float = 1.0
 DEFAULT_PORTRAIT_LORA_WEIGHT: float = 0.85
 DEFAULT_PORTRAIT_STRENGTH: float = 0.60
 DEFAULT_PORTRAIT_SAMPLER: str = "euler"
-DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(8, max(4, os.cpu_count() or 4)))))
+DEFAULT_CPU_THREADS: int = int(os.getenv("SSE_SD_THREADS", str(min(16, max(4, os.cpu_count() or 4)))))
 
 DEFAULT_PORTRAIT_PROMPT_SUFFIX: str = (
     "hyper realistic portrait, natural skin texture, studio lighting, 85mm portrait lens, "
@@ -290,7 +290,7 @@ class QwenHyperPortraitEngine:
             "-o",
             str(output_path),
         ]
-        if "--vae-tiling" in help_txt:
+        if "--vae-tiling" in help_txt and (int(width) * int(height)) >= 1048576:
             cmd.append("--vae-tiling")
         if "--lora-model-dir" in help_txt:
             cmd.extend(["--lora-model-dir", str(lora_path_obj.parent)])
@@ -495,6 +495,29 @@ def qwen_generate_hyper_portrait(
         backend=backend,
     )
 
+
+
+# [PENANDA FUNGSI: D_TELEMETRY_TIMESTAMP_WRAPPER]
+def _wrap_timed_step(fn, tag: str):
+    import functools, time as _t
+    from datetime import datetime as _dt
+    if getattr(fn, "_has_timer_wrap", False):
+        return fn
+    @functools.wraps(fn)
+    def _wrapped(*args, **kwargs):
+        ts0 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts0}] [{tag}] Mula proses...", flush=True)
+        t0 = _t.perf_counter()
+        res = fn(*args, **kwargs)
+        dt_sec = _t.perf_counter() - t0
+        ts1 = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        ok_flag = res.get("ok", True) if isinstance(res, dict) else True
+        print(f"[{ts1}] [{tag}] Selesai (ok={ok_flag} | {dt_sec:.2f}s)", flush=True)
+        return res
+    setattr(_wrapped, "_has_timer_wrap", True)
+    return _wrapped
+
+QwenHyperPortraitEngine.generate_hyper_portrait = _wrap_timed_step(QwenHyperPortraitEngine.generate_hyper_portrait, "D05-PORTRAIT")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="D05: Studio Potret Hiper-Realistik (HRP_20)")

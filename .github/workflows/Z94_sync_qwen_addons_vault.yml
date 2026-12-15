@@ -1,0 +1,44 @@
+name: "Z94 - Sync Qwen Addon Models (Upscalers, LoRAs & ONNX) to HF Repo"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Nama repo model PUBLIC sasaran di Hugging Face"
+        required: true
+        default: "braderdin007/qwen-turbo-engine"
+        type: string
+      dry_run:
+        description: "Ujian pengesahan sahaja (tanpa muat naik fail)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  sync-qwen-addon-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+
+      - name: "2. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Pasang huggingface_hub (hf-xet)"
+        run: pip install -q "huggingface-hub>=0.28.0"
+
+      - name: "4. Salin 12 Fail Model Tambahan ke braderdin007/qwen-turbo-engine"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 tools/Z94_sync_qwen_addons_vault.py --target-repo "$TARGET_REPO" --dry-run
+          else
+            python3 tools/Z94_sync_qwen_addons_vault.py --target-repo "$TARGET_REPO"
+          fi

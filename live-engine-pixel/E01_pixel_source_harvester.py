@@ -440,6 +440,9 @@ def harvest_pixel_sources(
         if len(accepted) >= target_sources:
             break
 
+        sample_blob = f"{item.get('title', '')} {item.get('raw_text', '')}".lower()
+        if any(bad in sample_blob for bad in ("battery", "android 1", "android 2", "update", "bug", "case", "screen protector", "trade in", "unboxing", "tech support")):
+            continue
         url_hash = hashlib.sha1(item["source_url"].encode("utf-8")).hexdigest()
         redis_key = f"sse:e05:src:{url_hash[:20]}"
 

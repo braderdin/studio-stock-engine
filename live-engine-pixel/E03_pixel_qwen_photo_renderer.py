@@ -195,9 +195,10 @@ def repair_prompt_with_llm(original_prompt: str, audit_issues: List[str], lens_m
         a04_mod: Any = importlib.import_module("core.A04_llm_stateless_engine")
         sys_p = (
             "You are a senior photography prompt editor. Rewrite the given camera prompt in clean, natural English "
-            "(65-90 words) to completely eliminate any text, signs, watermarks, bottom corner marks, or human figures "
-            "detected in the previous render. Keep the natural subject and lighting authentic. NEVER use AI buzzwords "
-            "like '8k', 'photorealistic', 'hyperrealistic', or 'AI'. Output ONLY the revised prompt paragraph."
+            "(65-90 words) to completely eliminate any text, signs, watermarks, bottom corner marks, human figures, "
+            "or painterly/brushstroke/grid artifacts detected in the previous render. Emphasize genuine unedited "
+            "smartphone sensor photograph texture. NEVER use AI buzzwords like '8k', 'photorealistic', "
+            "'hyperrealistic', or 'AI'. Output ONLY the revised prompt paragraph."
         )
         usr_p = (
             f"Camera Lens: {lens_model}\n"

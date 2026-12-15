@@ -1,7 +1,7 @@
 # ==============================================================================
 # E01 PIXEL PHOTOGRAPHY INSPIRATION HARVESTING RULES (100% ENGLISH)
 # ==============================================================================
-SUBREDDITS=EarthPorn,MacroPorn,mycology,birding,NatureIsFuckingLit,BotanicalPorn,Waterfalls,WeatherPorn,FoggyPics,SkyPorn,AutumnPorn,winterporn,ForestPorn,LakePorn,RiverPorn,trains,itookapicture,TheNightFeeling,CityPorn
+SUBREDDITS=pixelography,wildlifephotography,EarthPorn,MacroPorn,mycology,birding,BotanicalPorn,Waterfalls,FoggyPics,ForestPorn,LakePorn,RiverPorn,trains,TheNightFeeling
 OPEN_FEEDS=wikimedia_nature_macro,wikimedia_wildlife_trains
 MIN_EXCERPT_CHARS=900
 MAX_EXCERPT_CHARS=1400

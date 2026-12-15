@@ -410,8 +410,9 @@ def _build_slot_blueprints(batch_count: int, optics_cfg: Dict[str, Any]) -> List
                     l_use = "TELEPHOTO_49MM" if arch["lens"] == "MAIN_WIDE_24MM" else arch["lens"]
                     lt_use = "GOLDEN_HOUR" if (step_i == 2 and arch["light"] == "MORNING") else arch["light"]
                     shift_note = (
-                        f"Same exact location and subject as anchor ({grp_id}), but shift camera angle closer "
-                        f"with {l_use} framing and {r_use} composition as a real photographer taking consecutive shots."
+                        f"Same physical location as anchor ({grp_id}), but move to a distinctly different camera angle "
+                        f"and composition (close-up detail or side angle) with {l_use} lens and {r_use} aspect ratio, "
+                        f"never repeating the exact same wide-to-tall crop."
                     )
                 blueprints.append(
                     {

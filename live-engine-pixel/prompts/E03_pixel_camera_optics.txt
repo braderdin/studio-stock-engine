@@ -1,0 +1,39 @@
+# ==============================================================================
+# E03 PIXEL 9 PRO XL OPTICAL LENS, EXPOSURE & ASPECT RATIO PROFILES (100% EN)
+# ==============================================================================
+CAMERA_MAKE=Google
+CAMERA_MODEL=Pixel 9 Pro XL
+SOFTWARE_TAG=HDR+ 1.0.936816820zd
+TARGET_DPI=300
+TARGET_MEGAPIXELS=12.53
+DEFAULT_BACKEND=HF_SPACE_API
+QWEN_STEPS=8
+QWEN_CFG_SCALE=1.0
+REALISM_LORA_WEIGHT=0.85
+I2I_STRENGTH=0.58
+RELIGHT_LORA_WEIGHT=0.82
+GEMINI_PREVIEW_MAX_SIDE=960
+GEMINI_PREVIEW_QUALITY=82
+
+# LENS|<key> = <lens_model>|<focal_mm>|<focal_35mm>|<f_number>|<aperture_val>|<dist_min_m>|<dist_max_m>|<dist_range_code>|<upscaler>
+LENS|ULTRAWIDE_MACRO_12MM=Pixel 9 Pro XL back camera 2.02mm f/1.7|2.02|12|1.70|1.53|0.02|0.18|1|ULTRASHARP
+LENS|MAIN_WIDE_24MM=Pixel 9 Pro XL back camera 6.9mm f/1.68|6.90|24|1.68|1.50|1.50|15.00|2|REALESRGAN_PHOTO
+LENS|TELEPHOTO_49MM=Pixel 9 Pro XL back camera 6.9mm f/1.68|6.90|49|1.68|1.50|3.50|45.00|3|REALESRGAN_PHOTO
+LENS|TELEPHOTO_110MM=Pixel 9 Pro XL back camera 6.9mm f/1.68|6.90|110|1.68|1.50|8.00|120.00|3|ULTRASHARP
+
+# LIGHT|<key> = <iso_min>-<iso_max>|<exp_us_min>-<exp_us_max>|<brightness_min>-<brightness_max>|<local_hour_min>-<local_hour_max>
+LIGHT|DAWN=95-220|4000-12500|4.10-5.80|6-7
+LIGHT|MORNING=22-55|800-2200|7.80-9.20|8-10
+LIGHT|MIDDAY=20-35|350-950|9.30-10.40|11-14
+LIGHT|OVERCAST_FOREST=65-180|2500-8500|5.20-7.10|9-16
+LIGHT|GOLDEN_HOUR=35-95|1200-3800|6.40-8.10|17-18
+LIGHT|BLUE_HOUR=180-480|8000-25000|3.10-4.60|19-19
+LIGHT|NIGHT_SIGHT=450-1250|25000-125000|1.60-3.20|20-23
+
+# RATIO|<ratio> = <qwen_w>x<qwen_h>|<target_w>x<target_h>|<orientation_label>
+RATIO|4:3=768x576|4080x3072|Horizontal 4:3 Native Pixel
+RATIO|3:4=576x768|3072x4080|Vertical 3:4 Native Pixel
+RATIO|16:9=832x464|4720x2656|Widescreen 16:9 Cinema
+RATIO|9:16=464x832|2656x4720|Vertical 9:16 Full Story
+RATIO|3:2=768x512|4336x2890|Classic 3:2 Landscape
+RATIO|2:3=512x768|2890x4336|Vertical 2:3 Editorial

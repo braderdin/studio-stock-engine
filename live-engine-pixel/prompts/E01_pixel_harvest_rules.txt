@@ -1,0 +1,11 @@
+# ==============================================================================
+# E01 PIXEL PHOTOGRAPHY INSPIRATION HARVESTING RULES (100% ENGLISH)
+# ==============================================================================
+SUBREDDITS=EarthPorn,MacroPorn,mycology,birding,NatureIsFuckingLit,BotanicalPorn,Waterfalls,WeatherPorn,FoggyPics,SkyPorn,AutumnPorn,winterporn,ForestPorn,LakePorn,RiverPorn,trains,itookapicture,TheNightFeeling,CityPorn
+OPEN_FEEDS=wikimedia_nature_macro,wikimedia_wildlife_trains
+MIN_EXCERPT_CHARS=900
+MAX_EXCERPT_CHARS=1400
+REDIS_DEDUP_TTL_DAYS=180
+VLM_OCR_TRUNCATE=false
+
+VLM_PHOTO_INSPECTION_EN=Inspect this reference photograph thoroughly as a camera director. Ignore any watermarks, frames, or text overlays. Provide a complete, unabridged English visual breakdown covering natural subject textures, lens perspective (wide, macro, or telephoto), lighting direction, time of day, weather atmosphere, and natural background depth. Do not truncate your response.

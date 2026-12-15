@@ -104,9 +104,9 @@ ONNX_BG_MODELS: Dict[str, str] = {
     "BIREFNET_FP16": "BiRefNet-ONNX-model_fp16.onnx",
 }
 
-CONTAINER_RAM_CAP_GB = 16.0
-SOFT_QUEUE_THRESHOLD_GB = 11.5
-IDLE_UNLOAD_SECONDS = 120.0
+CONTAINER_RAM_CAP_GB = 90.0
+SOFT_QUEUE_THRESHOLD_GB = 82.0
+IDLE_UNLOAD_SECONDS = 180.0
 
 
 # ==============================================================================
@@ -372,17 +372,35 @@ def _ensure_ready_sync() -> None:
         raise RuntimeError(f"Cache model / sd-cli belum sedia: {BOOT_STATUS.get('last_error')}")
 
 
-def _get_effective_cpu_threads() -> str:
+def get_container_cpu_stats() -> Dict[str, Any]:
+    logical_cpus = os.cpu_count() or 4
+    quota_vcpus: Optional[float] = None
+    raw_cpu_max = "unknown"
     try:
         cg2_cpu = Path("/sys/fs/cgroup/cpu.max")
         if cg2_cpu.exists():
-            parts = cg2_cpu.read_text().strip().split()
+            raw_cpu_max = cg2_cpu.read_text().strip()
+            parts = raw_cpu_max.split()
             if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-                quota = max(2, int(round(int(parts[0]) / int(parts[1]))))
-                return str(min(8, quota))
+                quota_vcpus = round(int(parts[0]) / int(parts[1]), 2)
     except Exception:
         pass
-    return "4"
+
+    if quota_vcpus is not None:
+        eff_threads = max(2, min(16, int(round(quota_vcpus))))
+    else:
+        eff_threads = max(4, min(16, logical_cpus))
+
+    return {
+        "logical_vcpus_host": logical_cpus,
+        "cgroup_cpu_max": raw_cpu_max,
+        "cgroup_vcpu_quota": quota_vcpus if quota_vcpus is not None else float(logical_cpus),
+        "effective_sd_threads": eff_threads,
+    }
+
+
+def _get_effective_cpu_threads() -> str:
+    return str(get_container_cpu_stats()["effective_sd_threads"])
 
 
 def _fit_to_target_dimensions(img_path: Path, target_w: Optional[int], target_h: Optional[int]) -> Tuple[int, int]:
@@ -742,6 +760,7 @@ def get_health_status() -> dict:
         **BOOT_STATUS,
         "models_cached_count": len(BOOT_STATUS["models_ready"]),
         "disk_free_gb": free_gb,
+        "cpu_guard": get_container_cpu_stats(),
         "memory_guard": MEMORY_MANAGER.snapshot(),
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
     }

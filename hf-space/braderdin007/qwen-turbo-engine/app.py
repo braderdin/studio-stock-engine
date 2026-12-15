@@ -35,18 +35,74 @@ VAULT_REPO = os.getenv("HF_VAULT_REPO", "braderdin007/qwen-turbo-engine")
 MODEL_CACHE_DIR = Path("/tmp/qwen_turbo_cache")
 MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-# Inventori 4 fail model Qwen-Image-2.1-Turbo + 1 binari sd-cli dari braderdin007/qwen-turbo-engine
+# Inventori lengkap 16 fail model + 1 binari sd-cli (17 fail dari braderdin007/qwen-turbo-engine)
 MODEL_SPECS: List[Tuple[str, float]] = [
     ("qwen-image-2.1-turbo-Q4_K_M.gguf", 4000.0),
     ("Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf", 4900.0),
     ("qwen_image_2.1_vae_bf16.safetensors", 640.0),
     ("mmproj-F16.gguf", 1100.0),
+    ("RealESRGAN_x4plus.safetensors", 60.0),
+    ("4x-UltraSharp.pth", 60.0),
+    ("flymy_realism.safetensors", 85.0),
+    ("qwenImage-2511-hyper-realistic-portrait-HRP_20.safetensors", 220.0),
+    ("ISOMETRIC-REDMOND-QWENIMAGE.safetensors", 550.0),
+    ("illustration-1.0-qwen-image.safetensors", 720.0),
+    ("Qwen-Edit-Relight.safetensors", 220.0),
+    ("qwenimage-2511-lora-relight-epoch-2.safetensors", 440.0),
+    ("RMBG-2.0-ONNX-model_fp16.onnx", 480.0),
+    ("RMBG-2.0-ONNX-model_int8.onnx", 340.0),
+    ("BiRefNet-ONNX-model.onnx", 920.0),
+    ("BiRefNet-ONNX-model_fp16.onnx", 460.0),
 ]
 
 DENOISER_FILE = "qwen-image-2.1-turbo-Q4_K_M.gguf"
 LLM_ENCODER_FILE = "Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf"
 VAE_FILE = "qwen_image_2.1_vae_bf16.safetensors"
 MMPROJ_FILE = "mmproj-F16.gguf"
+
+DEFAULT_PHOTO_UPSCALER = "RealESRGAN_x4plus.safetensors"
+ULTRASHARP_UPSCALER = "4x-UltraSharp.pth"
+DEFAULT_BG_MODEL = "RMBG-2.0-ONNX-model_fp16.onnx"
+
+QWEN_LORA_MAP: Dict[str, Dict[str, str]] = {
+    "REALISM": {
+        "filename": "flymy_realism.safetensors",
+        "stem": "flymy_realism",
+        "trigger": "realism",
+    },
+    "HYPER_PORTRAIT": {
+        "filename": "qwenImage-2511-hyper-realistic-portrait-HRP_20.safetensors",
+        "stem": "qwenImage-2511-hyper-realistic-portrait-HRP_20",
+        "trigger": "hyper realistic portrait, natural skin texture, studio lighting",
+    },
+    "ISOMETRIC_3D": {
+        "filename": "ISOMETRIC-REDMOND-QWENIMAGE.safetensors",
+        "stem": "ISOMETRIC-REDMOND-QWENIMAGE",
+        "trigger": "Isometric, IsometricRedm",
+    },
+    "FLAT_ILLUSTRATION": {
+        "filename": "illustration-1.0-qwen-image.safetensors",
+        "stem": "illustration-1.0-qwen-image",
+        "trigger": "clean flat vector editorial illustration",
+    },
+    "RELIGHT_2509": {
+        "filename": "Qwen-Edit-Relight.safetensors",
+        "stem": "Qwen-Edit-Relight",
+        "trigger": "relight scene with balanced directional lighting",
+    },
+    "RELIGHT_2511": {
+        "filename": "qwenimage-2511-lora-relight-epoch-2.safetensors",
+        "stem": "qwenimage-2511-lora-relight-epoch-2",
+        "trigger": "cinematic relight, natural soft shadows",
+    },
+}
+
+ONNX_BG_MODELS: Dict[str, str] = {
+    "RMBG2_FP16": "RMBG-2.0-ONNX-model_fp16.onnx",
+    "RMBG2_INT8": "RMBG-2.0-ONNX-model_int8.onnx",
+    "BIREFNET_FP32": "BiRefNet-ONNX-model.onnx",
+    "BIREFNET_FP16": "BiRefNet-ONNX-model_fp16.onnx",
+}
 
 CONTAINER_RAM_CAP_GB = 16.0
 SOFT_QUEUE_THRESHOLD_GB = 11.5
@@ -362,10 +418,30 @@ def generate_qwen_turbo_on_space(payload_json: str) -> dict:
         _ensure_ready_sync()
         t_total = time.perf_counter()
 
-        prompt = str(req.get("prompt", "")).strip()
-        if not prompt:
+        raw_prompt = str(req.get("prompt", "")).strip()
+        if not raw_prompt:
             raise ValueError("Parameter `prompt` kosong.")
         neg_prompt = str(req.get("negative_prompt", "")).strip()
+
+        prompt = raw_prompt
+        active_lora_file: Optional[str] = None
+        if req.get("lora_enabled", True) is not False:
+            lora_weight = float(req.get("lora_weight") or req.get("lora_strength") or 0.85)
+            raw_lora_name = str(req.get("lora_name") or req.get("lora_filename") or "").strip()
+            raw_lora_key = str(req.get("lora_key") or "").strip().upper()
+            if raw_lora_name and (MODEL_CACHE_DIR / raw_lora_name).exists():
+                cand_f = MODEL_CACHE_DIR / raw_lora_name
+                if f"<lora:{cand_f.stem}" not in prompt:
+                    prompt = f"{prompt}, <lora:{cand_f.stem}:{lora_weight:.2f}>"
+                active_lora_file = cand_f.name
+            elif raw_lora_key in QWEN_LORA_MAP:
+                spec = QWEN_LORA_MAP[raw_lora_key]
+                trig = spec.get("trigger", "").strip()
+                if trig and trig.lower() not in prompt.lower():
+                    prompt = f"{prompt}, {trig}"
+                if f"<lora:{spec['stem']}" not in prompt:
+                    prompt = f"{prompt}, <lora:{spec['stem']}:{lora_weight:.2f}>"
+                active_lora_file = spec["filename"]
 
         # Dimensi mesra 16GB RAM CPU (lalai 768x768; boleh dibesarkan 4x oleh RealESRGAN)
         width = int(req.get("width", 768))
@@ -394,6 +470,7 @@ def generate_qwen_turbo_on_space(payload_json: str) -> dict:
             "--llm", llm_te,
             "--vae", vae_f,
             "--vae-tiling",
+            "--lora-model-dir", str(MODEL_CACHE_DIR),
             "--cfg-scale", f"{cfg_scale:.2f}",
             "--sampling-method", sampling_method,
             "--steps", str(steps),
@@ -465,6 +542,7 @@ def generate_qwen_turbo_on_space(payload_json: str) -> dict:
                 "engine": "Qwen-Image-2.1-Turbo-GGUF (Q4_K_M) + Qwen3-VL-8B-UD-Q4_K_XL",
                 "task": task_label,
                 "mode": mode,
+                "lora_used": active_lora_file,
                 "i2i_strategy": i2i_strategy,
                 "steps": steps,
                 "cfg_scale": cfg_scale,
@@ -483,8 +561,165 @@ def generate_qwen_turbo_on_space(payload_json: str) -> dict:
 
 
 # ==============================================================================
-# 4. STATUS KESIHATAN, PEMBERSIHAN MEMORI & ANTARA MUKA GRADIO API
+# 4. STATUS KESIHATAN, UPSCALER 4X, ONNX BG REMOVER & ANTARA MUKA GRADIO API
 # ==============================================================================
+def upscale_qwen_on_space(payload_json: str) -> dict:
+    """Membesarkan imej 4x menggunakan RealESRGAN_x4plus.safetensors atau 4x-UltraSharp.pth."""
+    req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+    MEMORY_MANAGER.acquire_slot("CPU_QWEN_UPSCALE_4X", job_tag="upscale_qwen")
+    work_dir = Path(tempfile.mkdtemp(prefix="hf_qwen_up_"))
+    try:
+        _ensure_ready_sync()
+        t0 = time.perf_counter()
+        img_b64 = str(req.get("image_b64") or req.get("input_image_b64") or "").strip()
+        if not img_b64:
+            raise ValueError("image_b64 kosong.")
+        raw_img = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        in_png = work_dir / "in.png"
+        out_png = work_dir / "out.png"
+        in_png.write_bytes(base64.b64decode(raw_img))
+
+        with Image.open(in_png) as im_in:
+            in_w, in_h = im_in.size
+
+        tile_size = int(req.get("tile_size", 256))
+        upscale_repeats = max(1, int(req.get("upscale_repeats", 1)))
+        req_model = str(req.get("model") or DEFAULT_PHOTO_UPSCALER).strip()
+        if req_model.upper() == "ULTRASHARP":
+            req_model = ULTRASHARP_UPSCALER
+        elif req_model.upper() == "REALESRGAN":
+            req_model = DEFAULT_PHOTO_UPSCALER
+
+        model_path = MODEL_CACHE_DIR / req_model
+        if not model_path.exists():
+            model_path = MODEL_CACHE_DIR / DEFAULT_PHOTO_UPSCALER
+
+        scale_mult = 4 ** upscale_repeats
+        target_w = int(req.get("target_width") or req.get("width") or (in_w * scale_mult))
+        target_h = int(req.get("target_height") or req.get("height") or (in_h * scale_mult))
+        threads = _get_effective_cpu_threads()
+
+        cmd = [
+            str(MODEL_CACHE_DIR / "sd-cli"),
+            "-M", "upscale",
+            "--threads", threads,
+            "--upscale-model", str(model_path),
+            "--upscale-repeats", str(upscale_repeats),
+            "--upscale-tile-size", str(tile_size),
+            "-i", str(in_png),
+            "-o", str(out_png),
+        ]
+        proc = subprocess.run(cmd, env=_sd_subprocess_env(), capture_output=True, text=True, timeout=480)
+        if proc.returncode != 0 or not out_png.exists():
+            raise RuntimeError(f"sd-cli upscale gagal (rc={proc.returncode}): {proc.stderr[-700:]}")
+
+        final_w, final_h = _fit_to_target_dimensions(out_png, target_w, target_h)
+        out_b64 = base64.b64encode(out_png.read_bytes()).decode("ascii")
+        return {
+            "ok": True,
+            "image_b64": out_b64,
+            "metrics": {
+                "backend": "HF Space CPU Basic (16GB RAM + vCPU Only)",
+                "model_used": model_path.name,
+                "input_dimensions": f"{in_w}x{in_h}",
+                "target_dimensions": f"{final_w}x{final_h}",
+                "elapsed_sec": round(time.perf_counter() - t0, 2),
+                "ram_snapshot": MEMORY_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        MEMORY_MANAGER.release_slot()
+
+
+def remove_bg_on_space(payload_json: str) -> dict:
+    """Membuang latar belakang imej di atas CPU menggunakan RMBG-2.0 atau BiRefNet ONNX."""
+    import numpy as np
+    import onnxruntime as ort
+
+    req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+    MEMORY_MANAGER.acquire_slot("CPU_ONNX_RMBG", job_tag="remove_bg")
+    work_dir = Path(tempfile.mkdtemp(prefix="hf_qwen_rmbg_"))
+    try:
+        _ensure_ready_sync()
+        t0 = time.perf_counter()
+        img_b64 = str(req.get("image_b64") or req.get("input_image_b64") or "").strip()
+        if not img_b64:
+            raise ValueError("image_b64 kosong.")
+        raw_img = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        in_png = work_dir / "in.png"
+        out_png = work_dir / "cutout_rgba.png"
+        in_png.write_bytes(base64.b64decode(raw_img))
+
+        req_key = str(req.get("model_key") or "").strip().upper()
+        req_model = str(req.get("model") or "").strip()
+        if req_key in ONNX_BG_MODELS:
+            model_fname = ONNX_BG_MODELS[req_key]
+        elif req_model and (MODEL_CACHE_DIR / req_model).exists():
+            model_fname = req_model
+        else:
+            model_fname = DEFAULT_BG_MODEL
+
+        model_path = MODEL_CACHE_DIR / model_fname
+        if not model_path.exists():
+            raise FileNotFoundError(f"Model ONNX tidak ditemui dalam cache: {model_fname}")
+
+        with Image.open(in_png) as im_orig:
+            rgba_orig = im_orig.convert("RGBA")
+            orig_w, orig_h = rgba_orig.size
+            rgb_resized = rgba_orig.convert("RGB").resize((1024, 1024), Image.Resampling.BILINEAR)
+
+        arr = np.asarray(rgb_resized, dtype=np.float32) / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        arr = (arr - mean) / std
+        chw = np.transpose(arr, (2, 0, 1))[None, ...]
+
+        sess_opts = ort.SessionOptions()
+        sess_opts.intra_op_num_threads = int(_get_effective_cpu_threads())
+        sess = ort.InferenceSession(str(model_path), sess_options=sess_opts, providers=["CPUExecutionProvider"])
+        inp_meta = sess.get_inputs()[0]
+        inp_tensor = chw.astype(np.float16) if "float16" in inp_meta.type else chw.astype(np.float32)
+
+        outputs = sess.run(None, {inp_meta.name: inp_tensor})
+        pred = outputs[-1].astype(np.float32)
+        while pred.ndim > 2:
+            pred = pred[0]
+
+        if pred.min() < 0.0 or pred.max() > 1.0:
+            pred = 1.0 / (1.0 + np.exp(-np.clip(pred, -30.0, 30.0)))
+        p_min, p_max = float(pred.min()), float(pred.max())
+        if p_max > p_min:
+            pred = (pred - p_min) / (p_max - p_min)
+
+        mask_u8 = (pred * 255.0).clip(0, 255).astype(np.uint8)
+        mask_img = Image.fromarray(mask_u8, mode="L").resize((orig_w, orig_h), Image.Resampling.LANCZOS)
+        rgba_orig.putalpha(mask_img)
+        rgba_orig.save(out_png, format="PNG", optimize=True)
+
+        del sess
+        out_b64 = base64.b64encode(out_png.read_bytes()).decode("ascii")
+        return {
+            "ok": True,
+            "image_b64": out_b64,
+            "metrics": {
+                "backend": "HF Space CPU ONNX Runtime",
+                "model_used": model_fname,
+                "output_dimensions": f"{orig_w}x{orig_h}",
+                "color_mode": "RGBA",
+                "elapsed_sec": round(time.perf_counter() - t0, 2),
+                "ram_snapshot": MEMORY_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        MEMORY_MANAGER.release_slot()
+
+
 @spaces.GPU(duration=10)
 def gpu_probe_slot() -> dict:
     """Penanda wajib untuk ZeroGPU startup; tidak dipanggil semasa render CPU."""
@@ -526,22 +761,26 @@ with gr.Blocks(title="Qwen-Image-2.1-Turbo Engine (CPU Basic 16GB RAM + vCPU)") 
         "## Qwen-Image-2.1-Turbo GGUF Engine — CPU Basic 16GB RAM + vCPU Only (No ZeroGPU)\n"
         "Menyokong penjanaan **T2I** (8 langkah) & **I2I / Image Editing** (`Qwen3-VL-8B` + `mmproj-F16`)."
     )
-    status_box = gr.JSON(value=get_health_status, label="Status Cache 5 Fail Model & Telemetri RAM 16GB")
+    status_box = gr.JSON(value=get_health_status, label="Status Cache 17 Fail Vault & Telemetri RAM")
     api_in = gr.Textbox(
-        label="API Payload JSON (T2I / I2I)",
+        label="API Payload JSON (T2I / I2I / LoRA / Upscale / RemoveBG)",
         value='{"mode": "T2I", "prompt": "minimalist ceramic vase on warm travertine stone, soft studio sunlight", "width": 768, "height": 768, "steps": 8, "cfg_scale": 1.0}',
         lines=3,
     )
     api_out = gr.JSON(label="API Response JSON")
 
     with gr.Row():
-        refresh_btn = gr.Button("Semak & Segerak 5 Fail Cache", variant="primary")
-        gen_btn = gr.Button("Generate Qwen-Turbo (T2I / I2I)", variant="secondary")
+        refresh_btn = gr.Button("Semak & Segerak 17 Fail Cache", variant="primary")
+        gen_btn = gr.Button("Generate Qwen-Turbo (T2I / I2I / LoRA)", variant="secondary")
+        up_btn = gr.Button("Upscale 4x (RealESRGAN / UltraSharp)", variant="secondary")
+        rmbg_btn = gr.Button("Remove BG (RMBG-2.0 / BiRefNet)", variant="secondary")
         unload_btn = gr.Button("Unload Memori", variant="secondary")
         probe_btn = gr.Button("GPU Probe (Optional)", variant="secondary")
 
     refresh_btn.click(fn=hydrate_hf_cache, outputs=status_box, api_name="health")
     gen_btn.click(fn=generate_qwen_turbo_on_space, inputs=api_in, outputs=api_out, api_name="generate_qwen_turbo")
+    up_btn.click(fn=upscale_qwen_on_space, inputs=api_in, outputs=api_out, api_name="upscale_qwen")
+    rmbg_btn.click(fn=remove_bg_on_space, inputs=api_in, outputs=api_out, api_name="remove_bg")
     unload_btn.click(fn=force_unload_now, outputs=status_box, api_name="unload")
     probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
 

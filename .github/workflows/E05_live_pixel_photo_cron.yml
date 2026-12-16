@@ -1,7 +1,7 @@
 name: "E05 - Live Pixel 9 Pro XL Photo Production (4x Daily MYT)"
 
 "on":
-  schedule:
+#  schedule:
     # Waktu Malaysia (MYT = UTC+8) pada minit ke-15:
     # 01:15 AM MYT -> 17:15 UTC
 #    - cron: "15 17 * * *"

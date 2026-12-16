@@ -1,0 +1,5 @@
+gradio>=5.0.0
+huggingface-hub>=0.28.0
+llama-cpp-python>=0.3.7
+Pillow>=10.0.0
+psutil>=5.9.0

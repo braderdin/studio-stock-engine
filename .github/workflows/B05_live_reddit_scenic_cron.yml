@@ -4,13 +4,13 @@ name: "B05 - Live Reddit Scenic Art Production (4x Daily MYT)"
   schedule:
     # Waktu Malaysia (MYT = UTC+8) pada minit ke-5:
     # 12:05 AM MYT (00:05 MYT) -> 16:05 UTC
-    - cron: "5 16 * * *"
+#    - cron: "5 16 * * *"
     # 03:05 AM MYT (03:05 MYT) -> 19:05 UTC
-    - cron: "5 19 * * *"
+#    - cron: "5 19 * * *"
     # 06:05 AM MYT (06:05 MYT) -> 22:05 UTC
-    - cron: "5 22 * * *"
+#    - cron: "5 22 * * *"
     # 12:05 PM MYT (12:05 MYT) -> 04:05 UTC
-    - cron: "5 4 * * *"
+#    - cron: "5 4 * * *"
   workflow_dispatch:
     inputs:
       batch_count:

@@ -1,0 +1,12 @@
+# ==============================================================================
+# EXP05 - KOLEKSI PROM UJIAN FLUX.2-KLEIN-4B Q8_0 & LORA (F04 - F13)
+# Format setiap baris: KOD | GAYA | RATIO | PROMPT
+# ==============================================================================
+F04_BASE_01|BASE|3:2|Authentic natural daylight photograph of a ceramic pour-over coffee dripper on a warm walnut wooden table beside a sunlit window, soft morning shadows, crisp texture, 35mm lens depth of field, no text, no watermark
+F04_BASE_02|BASE|4:3|Architectural minimalist concrete courtyard with a tranquil reflecting water pool and green fern planters under soft overcast daylight, clean geometric lines, natural tones, realistic photography, no text
+F04_I2I_01|I2I|3:2|Transform the wooden table scene into warm golden sunset hour lighting with amber sunbeams across the ceramic coffee dripper and subtle steam rising, photorealistic, no text
+F05_PIXEL_01|PIXEL_ART|1:1|Cozy retro isometric herbal apothecary shop interior with glowing glass potion bottles, wooden shelves, potted bonsai, warm lantern light
+F06_COMIC_01|COMIC|3:2|Scenic rooftop observatory overlooking a futuristic coastal harbor at twilight, telescope, lush potted plants, dramatic clouds, clean ink lines, no speech bubbles
+F07_CONSIST_01|CONSISTENCY|3:2|Same ceramic pour-over coffee dripper and wooden table setting captured from a slightly higher three-quarter angle with a linen napkin and morning dew on the window glass, consistent lighting and material texture
+F08_POSE_01|POSE_REFCONTROL|3:2|Reframed low-angle tabletop perspective of the same ceramic coffee vessel and wooden table composition with dramatic side window light and crisp shadow geometry
+F13_PIPE_01|BASE|3:2|Natural morning photograph of fresh artisan sourdough bread loaves cooling on a wire rack over a rustic linen cloth in a sunlit bakery kitchen, warm organic tones, shallow depth of field, no text

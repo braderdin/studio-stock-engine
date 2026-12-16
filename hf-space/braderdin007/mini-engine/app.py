@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -28,25 +30,148 @@ except ImportError:
     spaces = _FallbackSpaces()
 
 MODEL_REPO = os.getenv("HF_MODEL_REPO", "braderdin007/qwen3.5-4b-vlm-gguf")
+SD_CPP_LATEST_API = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest"
+
+
+def _ensure_compatible_sd_cli(vault_sd_cli: Path) -> tuple[Path, dict[str, str]]:
+    """Mengesahkan binari sd-cli; guna arkib rasmi Linux CPU jika GLIBC tidak serasi."""
+    fallback_dir = DISK_CACHE_DIR / "sd_cpp_ubuntu24"
+    fallback_bin = fallback_dir / "sd-cli"
+
+    for cand in (fallback_bin, vault_sd_cli):
+        if cand.exists() and cand.is_file():
+            try:
+                cand.chmod(cand.stat().st_mode | 0o755)
+                env_chk = os.environ.copy()
+                prev_ld = env_chk.get("LD_LIBRARY_PATH", "")
+                env_chk["LD_LIBRARY_PATH"] = f"{cand.parent}:{prev_ld}" if prev_ld else str(cand.parent)
+                proc = subprocess.run([str(cand), "--help"], env=env_chk, capture_output=True, text=True, timeout=10)
+                if proc.returncode in (0, 1) and (
+                    "--diffusion-model" in proc.stdout
+                    or "-m" in proc.stdout
+                    or "--upscale-model" in proc.stdout
+                ):
+                    return cand, env_chk
+            except Exception:
+                pass
+
+    import io
+    import stat
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(
+        SD_CPP_LATEST_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "MiniEngine-HF/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        rel_data = json.loads(resp.read().decode("utf-8"))
+
+    chosen_asset = next(
+        (
+            a for a in rel_data.get("assets", [])
+            if ("ubuntu" in a.get("name", "").lower() or "linux" in a.get("name", "").lower())
+            and a.get("name", "").lower().endswith(".zip")
+            and not any(g in a.get("name", "").lower() for g in ("cuda", "rocm", "vulkan", "sycl", "opencl", "hip"))
+        ),
+        None,
+    )
+    if not chosen_asset:
+        raise RuntimeError("Tiada aset Linux CPU ditemui pada GitHub releases/latest stable-diffusion.cpp.")
+
+    with urllib.request.urlopen(chosen_asset["browser_download_url"], timeout=180) as dl:
+        zip_bytes = dl.read()
+
+    tmp_extract = Path(tempfile.mkdtemp(prefix="sd_u24_"))
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            zf.extractall(tmp_extract)
+        found_cli = next((p for p in tmp_extract.rglob("sd-cli") if p.is_file()), None)
+        if not found_cli:
+            found_cli = next((p for p in tmp_extract.rglob("sd") if p.is_file()), None)
+        if not found_cli:
+            raise RuntimeError("Fail boleh laku sd-cli tidak ditemui selepas ekstrak arkib GitHub.")
+
+        shutil.copy2(found_cli, fallback_bin)
+        fallback_bin.chmod(fallback_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        for so_file in found_cli.parent.rglob("*.so*"):
+            if so_file.is_file():
+                shutil.copy2(so_file, fallback_dir / so_file.name)
+    finally:
+        shutil.rmtree(tmp_extract, ignore_errors=True)
+
+    env_ready = os.environ.copy()
+    prev_ld = env_ready.get("LD_LIBRARY_PATH", "")
+    env_ready["LD_LIBRARY_PATH"] = f"{fallback_dir}:{prev_ld}" if prev_ld else str(fallback_dir)
+    return fallback_bin, env_ready
 DISK_CACHE_DIR = Path("/tmp/mini_engine_cache")
 DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 LLM_FILE = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
 MMPROJ_FILE = "mmproj-F16.gguf"
+FLUX_MODEL_FILE = "flux-2-klein-4b-Q8_0.gguf"
+FLUX_TEXT_ENCODER_FILE = "Qwen3-4B-Q8_0.gguf"
+FLUX_VAE_FILE = "flux2-vae.safetensors"
+SD_CLI_FILE = "sd-cli"
+
+LORA_REGISTRY: Dict[str, str] = {
+    "pixelart": "flux2-klein-4B_pixelart_lora.safetensors",
+    "comic": "flux2-klein-4b_comic-illustration-lora.safetensors",
+    "comic-illustration": "flux2-klein-4b_comic-illustration-lora.safetensors",
+    "consist": "flux2-klein-4b_consist_20260314.safetensors",
+    "consist_20260314": "flux2-klein-4b_consist_20260314.safetensors",
+    "pose": "flux2-klein-4b_refcontrol-pose.safetensors",
+    "refcontrol-pose": "flux2-klein-4b_refcontrol-pose.safetensors",
+}
+
+UPSCALER_REGISTRY: Dict[str, str] = {
+    "realesrgan_x4plus": "RealESRGAN_x4plus.safetensors",
+    "photo": "RealESRGAN_x4plus.safetensors",
+    "4x-ultrasharp": "4x-UltraSharp.pth",
+    "ultrasharp": "4x-UltraSharp.pth",
+    "anime_pth": "RealESRGAN_x4plus_anime_6B.pth",
+    "anime": "RealESRGAN_x4plus_anime_6B.pth",
+    "anime_safetensors": "RealESRGAN_x4plus_anime_6B_diffusion_pytorch_model.safetensors",
+}
 
 MODEL_SPECS: List[Tuple[str, float]] = [
     (LLM_FILE, 2700.0),
     (MMPROJ_FILE, 600.0),
+    (FLUX_MODEL_FILE, 4000.0),
+    (FLUX_TEXT_ENCODER_FILE, 4000.0),
+    (FLUX_VAE_FILE, 300.0),
+    (SD_CLI_FILE, 50.0),
+    ("flux2-klein-4B_pixelart_lora.safetensors", 340.0),
+    ("flux2-klein-4b_comic-illustration-lora.safetensors", 85.0),
+    ("flux2-klein-4b_consist_20260314.safetensors", 350.0),
+    ("flux2-klein-4b_refcontrol-pose.safetensors", 80.0),
+    ("4x-UltraSharp.pth", 60.0),
+    ("RealESRGAN_x4plus.safetensors", 60.0),
+    ("RealESRGAN_x4plus_anime_6B.pth", 15.0),
+    ("RealESRGAN_x4plus_anime_6B_diffusion_pytorch_model.safetensors", 15.0),
 ]
 
 MAX_LLM_CONCURRENT = 15
 MAX_VLM_CONCURRENT = 15
-MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT
+MAX_FLUX_CONCURRENT = 10
+MAX_UPSCALE_CONCURRENT = 10
+MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT
+
 DEFAULT_N_CTX = 16384
 DEFAULT_MAX_TOKENS = 12288
-CONTAINER_RAM_CAP_GB = 100.0
-SOFT_RAM_UNLOAD_GB = 94.0
+CONTAINER_RAM_CAP_GB = 98.0
+SAFE_MIN_FREE_RAM_GB = 10.0
+SOFT_RAM_UNLOAD_GB = CONTAINER_RAM_CAP_GB - SAFE_MIN_FREE_RAM_GB
 IDLE_UNLOAD_SECONDS = 60.0
+
+ESTIMATED_RAM_GB: Dict[str, float] = {
+    "LLM": 2.0,
+    "VLM": 2.8,
+    "FLUX": 14.5,
+    "UPSCALE": 24.0,
+}
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
 
@@ -151,14 +276,29 @@ def hydrate_disk_cache(force: bool = False) -> Dict[str, Any]:
                     tmp_path = DISK_CACHE_DIR / f".tmp_{fname}"
                     shutil.copy2(dl_path, tmp_path)
                     tmp_path.replace(target)
+                    try:
+                        Path(dl_path).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                if fname == SD_CLI_FILE:
+                    try:
+                        os.chmod(target, 0o755)
+                    except Exception:
+                        pass
                 cached_list.append({
                     "file": fname,
                     "size_mb": round(target.stat().st_size / (1024 ** 2), 2),
                     "cache_location": str(target),
                 })
 
+            hf_hub_cache = Path.home() / ".cache" / "huggingface" / "hub"
+            if hf_hub_cache.exists():
+                shutil.rmtree(hf_hub_cache, ignore_errors=True)
+            _force_linux_malloc_trim()
+
             CACHE_STATUS.update({
                 "ok": len(cached_list) == len(MODEL_SPECS),
+                "total_models_cached": len(cached_list),
                 "files_cached": cached_list,
                 "last_error": "",
                 "hydrated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -176,6 +316,24 @@ def _ensure_disk_models_ready() -> Tuple[Path, Path]:
     if not CACHE_STATUS["ok"]:
         raise RuntimeError(f"Model GGUF belum sedia dalam cache disk: {CACHE_STATUS.get('last_error')}")
     return DISK_CACHE_DIR / LLM_FILE, DISK_CACHE_DIR / MMPROJ_FILE
+
+
+def _ensure_sd_assets_ready() -> Dict[str, Path]:
+    if not CACHE_STATUS["ok"]:
+        hydrate_disk_cache(force=False)
+    if not CACHE_STATUS["ok"]:
+        raise RuntimeError(f"Aset FLUX/sd-cli belum sedia dalam cache disk: {CACHE_STATUS.get('last_error')}")
+    sd_bin = DISK_CACHE_DIR / SD_CLI_FILE
+    try:
+        os.chmod(sd_bin, 0o755)
+    except Exception:
+        pass
+    return {
+        "sd_cli": sd_bin,
+        "flux_model": DISK_CACHE_DIR / FLUX_MODEL_FILE,
+        "text_encoder": DISK_CACHE_DIR / FLUX_TEXT_ENCODER_FILE,
+        "vae": DISK_CACHE_DIR / FLUX_VAE_FILE,
+    }
 
 
 # ==============================================================================
@@ -252,21 +410,30 @@ class ConcurrentModelPoolManager:
         self,
         max_llm_concurrent: int = MAX_LLM_CONCURRENT,
         max_vlm_concurrent: int = MAX_VLM_CONCURRENT,
+        max_flux_concurrent: int = MAX_FLUX_CONCURRENT,
+        max_upscale_concurrent: int = MAX_UPSCALE_CONCURRENT,
     ) -> None:
         self.max_llm_concurrent = max_llm_concurrent
         self.max_vlm_concurrent = max_vlm_concurrent
-        self.max_concurrent = max_llm_concurrent + max_vlm_concurrent
+        self.max_flux_concurrent = max_flux_concurrent
+        self.max_upscale_concurrent = max_upscale_concurrent
+        self.max_llm_vlm_workers = max_llm_concurrent + max_vlm_concurrent
+        self.max_concurrent = self.max_llm_vlm_workers + max_flux_concurrent + max_upscale_concurrent
+
         self._sems: Dict[str, threading.BoundedSemaphore] = {
             "LLM": threading.BoundedSemaphore(max_llm_concurrent),
             "VLM": threading.BoundedSemaphore(max_vlm_concurrent),
+            "FLUX": threading.BoundedSemaphore(max_flux_concurrent),
+            "UPSCALE": threading.BoundedSemaphore(max_upscale_concurrent),
         }
         self._pool_lock = threading.Lock()
         self._workers: List[ModelWorkerSlot] = []
-        self._active_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0}
-        self._queued_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0}
+        self._active_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0, "FLUX": 0, "UPSCALE": 0}
+        self._queued_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0, "FLUX": 0, "UPSCALE": 0}
         self._active_calls = 0
         self._queued_waiting = 0
         self._total_queued_events = 0
+        self._ram_guard_waits = 0
         self._total_unloads = 0
         self._next_slot_id = 1
         self._last_idle_ts = time.time()
@@ -274,6 +441,104 @@ class ConcurrentModelPoolManager:
     def _compute_optimal_threads(self, concurrent_count: int) -> int:
         total_vcpus = get_container_cpu_stats()["total_usable_vcpus"]
         return max(1, min(16, total_vcpus // max(1, concurrent_count)))
+
+    def ensure_safe_ram_before_load(
+        self,
+        required_ram_gb: float,
+        task_label: str = "MODEL",
+        max_wait_sec: float = 900.0,
+    ) -> Dict[str, float]:
+        """
+        Memastikan baki RAM bebas selepas memuatkan model sentiasa >= SAFE_MIN_FREE_RAM_GB (10 GB).
+        Jika baki RAM tidak mencukupi:
+          1) Nyahmuat pekerja LLM/VLM yang melahu terlebih dahulu.
+          2) Jika masih tidak mencukupi kerana tugas aktif lain sedang berjalan, tunggu dalam barisan
+             sehingga tugasan aktif selesai dan melepaskan RAM.
+        """
+        t_start = time.perf_counter()
+        needed_free_gb = round(max(0.5, float(required_ram_gb)) + SAFE_MIN_FREE_RAM_GB, 2)
+        counted_wait = False
+
+        while True:
+            with self._pool_lock:
+                ram = get_container_ram_stats()
+                if ram["ram_free_gb"] >= needed_free_gb:
+                    return ram
+
+                # Cuba kosongkan pekerja melahu (idle) dahulu
+                evicted = self._evict_idle_workers_locked()
+                if evicted > 0:
+                    ram = get_container_ram_stats()
+                    if ram["ram_free_gb"] >= needed_free_gb:
+                        return ram
+
+                # Jika tiada tugas lain langsung yang aktif, izinkan supaya tidak terhenti selamanya
+                if self._active_calls <= 1:
+                    return ram
+
+                if not counted_wait:
+                    self._ram_guard_waits += 1
+                    counted_wait = True
+
+            if (time.perf_counter() - t_start) >= max_wait_sec:
+                raise RuntimeError(
+                    f"RAM Guard Timeout ({max_wait_sec}s) bagi {task_label}: "
+                    f"baki RAM bebas {ram['ram_free_gb']} GB < keperluan selamat {needed_free_gb} GB."
+                )
+            time.sleep(1.5)
+
+    def acquire_sd_slot(
+        self,
+        kind: str,
+        estimated_ram_gb: float,
+        max_wait_sec: float = 900.0,
+    ) -> Tuple[int, int]:
+        """Mendapatkan slot serentak (maks 10) & mengesahkan penampan selamat 10 GB RAM untuk FLUX/Upscale."""
+        norm_kind = "UPSCALE" if str(kind).upper() == "UPSCALE" else "FLUX"
+        sem = self._sems[norm_kind]
+        kind_limit = self.max_upscale_concurrent if norm_kind == "UPSCALE" else self.max_flux_concurrent
+
+        with self._pool_lock:
+            self._queued_waiting += 1
+            self._queued_by_kind[norm_kind] += 1
+            if self._active_by_kind[norm_kind] >= kind_limit:
+                self._total_queued_events += 1
+
+        sem.acquire()
+        try:
+            with self._pool_lock:
+                self._queued_waiting = max(0, self._queued_waiting - 1)
+                self._queued_by_kind[norm_kind] = max(0, self._queued_by_kind[norm_kind] - 1)
+                self._active_calls += 1
+                self._active_by_kind[norm_kind] += 1
+                slot_id = self._next_slot_id
+                self._next_slot_id += 1
+                threads = self._compute_optimal_threads(self._active_calls)
+
+            self.ensure_safe_ram_before_load(
+                required_ram_gb=estimated_ram_gb,
+                task_label=norm_kind,
+                max_wait_sec=max_wait_sec,
+            )
+            return slot_id, threads
+        except Exception:
+            with self._pool_lock:
+                self._active_calls = max(0, self._active_calls - 1)
+                self._active_by_kind[norm_kind] = max(0, self._active_by_kind[norm_kind] - 1)
+                if self._active_calls == 0:
+                    self._last_idle_ts = time.time()
+            sem.release()
+            raise
+
+    def release_sd_slot(self, kind: str) -> None:
+        norm_kind = "UPSCALE" if str(kind).upper() == "UPSCALE" else "FLUX"
+        with self._pool_lock:
+            self._active_calls = max(0, self._active_calls - 1)
+            self._active_by_kind[norm_kind] = max(0, self._active_by_kind[norm_kind] - 1)
+            if self._active_calls == 0:
+                self._last_idle_ts = time.time()
+        self._sems[norm_kind].release()
+        _force_linux_malloc_trim()
 
     def acquire_worker(self, kind: str, n_ctx: int = DEFAULT_N_CTX) -> ModelWorkerSlot:
         norm_kind = "VLM" if str(kind).upper() == "VLM" else "LLM"
@@ -301,19 +566,20 @@ class ConcurrentModelPoolManager:
                         w.last_used = time.time()
                         return w
 
-                # 2. Jika RAM menghampiri had lembut, kosongkan worker melahu dahulu
-                ram = get_container_ram_stats()
-                if ram["ram_used_gb"] >= SOFT_RAM_UNLOAD_GB:
-                    self._evict_idle_workers_locked()
-
-                # 3. Pastikan jumlah keseluruhan worker RAM tidak melebihi had maksimum
-                while len(self._workers) >= self.max_concurrent:
+                # 2. Pastikan jumlah keseluruhan worker RAM tidak melebihi had maksimum
+                while len(self._workers) >= self.max_llm_vlm_workers:
                     if not self._evict_oldest_idle_worker_locked():
                         break
 
                 slot_id = self._next_slot_id
                 self._next_slot_id += 1
                 threads = self._compute_optimal_threads(active_now)
+
+            # 3. Semak batas selamat 10 GB RAM sebelum memuatkan worker baharu
+            self.ensure_safe_ram_before_load(
+                required_ram_gb=ESTIMATED_RAM_GB[norm_kind],
+                task_label=norm_kind,
+            )
 
             # Cipta worker di luar kunci supaya tidak menyekat panggilan serentak lain
             new_worker = ModelWorkerSlot(slot_id=slot_id, kind=norm_kind, threads=threads, n_ctx=n_ctx)
@@ -386,19 +652,28 @@ class ConcurrentModelPoolManager:
         vlm_loaded = sum(1 for w in self._workers if w.kind == "VLM")
         return {
             **ram,
+            "safe_min_free_ram_gb": SAFE_MIN_FREE_RAM_GB,
             "max_llm_concurrent": self.max_llm_concurrent,
             "max_vlm_concurrent": self.max_vlm_concurrent,
+            "max_flux_concurrent": self.max_flux_concurrent,
+            "max_upscale_concurrent": self.max_upscale_concurrent,
             "max_concurrent_limit": self.max_concurrent,
             "active_calls_now": self._active_calls,
             "active_llm_calls": self._active_by_kind["LLM"],
             "active_vlm_calls": self._active_by_kind["VLM"],
+            "active_flux_calls": self._active_by_kind["FLUX"],
+            "active_upscale_calls": self._active_by_kind["UPSCALE"],
             "queued_calls_waiting": self._queued_waiting,
             "queued_llm_waiting": self._queued_by_kind["LLM"],
             "queued_vlm_waiting": self._queued_by_kind["VLM"],
+            "queued_flux_waiting": self._queued_by_kind["FLUX"],
+            "queued_upscale_waiting": self._queued_by_kind["UPSCALE"],
             "total_queued_events": self._total_queued_events,
+            "ram_guard_waits": self._ram_guard_waits,
             "workers_in_ram_total": len(self._workers),
             "llm_workers_in_ram": llm_loaded,
             "vlm_workers_in_ram": vlm_loaded,
+            "flux_upscale_idle_ram_gb": 0.0,
             "total_ram_unloads": self._total_unloads,
             "disk_cache_retained": True,
         }
@@ -615,9 +890,308 @@ def run_unified_inference(payload_json: str) -> Dict[str, Any]:
     return run_llm_inference(json.dumps(req))
 
 
+def _decode_b64_to_png_file(image_raw: str, target_path: Path) -> Path:
+    val = (image_raw or "").strip()
+    if not val:
+        raise ValueError("Data imej kosong.")
+    if val.startswith("data:image/") and "," in val:
+        val = val.split(",", 1)[1]
+    raw_bytes = base64.b64decode(val)
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        im.convert("RGB").save(target_path, format="PNG")
+    return target_path
+
+
+def _encode_image_file_b64(img_path: Path, out_format: str = "PNG", jpeg_quality: int = 95) -> Tuple[str, str]:
+    fmt = "JPEG" if str(out_format).upper() in ("JPG", "JPEG") else "PNG"
+    with Image.open(img_path) as im:
+        w, h = im.size
+        buf = io.BytesIO()
+        if fmt == "JPEG":
+            im.convert("RGB").save(buf, format="JPEG", quality=jpeg_quality, subsampling=0)
+        else:
+            im.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii"), f"{w}x{h}"
+
+
+def _resolve_lora_filename(lora_name: str) -> Optional[str]:
+    key = (lora_name or "").strip()
+    if not key or key.lower() in ("none", "null", "false", "tiada"):
+        return None
+    if key in LORA_REGISTRY.values() and (DISK_CACHE_DIR / key).exists():
+        return key
+    mapped = LORA_REGISTRY.get(key.lower())
+    if mapped and (DISK_CACHE_DIR / mapped).exists():
+        return mapped
+    raise ValueError(f"LoRA tidak dikenali: '{lora_name}'. Pilihan sah: {list(LORA_REGISTRY.keys())}")
+
+
+def _resolve_upscaler_path(upscaler_name: str) -> Path:
+    key = (upscaler_name or "RealESRGAN_x4plus.safetensors").strip()
+    if key in UPSCALER_REGISTRY.values() and (DISK_CACHE_DIR / key).exists():
+        return DISK_CACHE_DIR / key
+    mapped = UPSCALER_REGISTRY.get(key.lower())
+    if mapped and (DISK_CACHE_DIR / mapped).exists():
+        return DISK_CACHE_DIR / mapped
+    raise ValueError(f"Upscaler tidak dikenali: '{upscaler_name}'. Pilihan sah: {list(UPSCALER_REGISTRY.keys())}")
+
+
+def run_flux_generate(payload_json: str) -> Dict[str, Any]:
+    """
+    Penjanaan T2I / I2I / RefControl menggunakan flux-2-klein-4b-Q8_0.gguf + Qwen3-4B-Q8_0.gguf.
+    Subprocess sd-cli tamat serta-merta selepas siap (0 GB RAM semasa melahu, maks 10 serentak).
+    """
+    t_wait = time.perf_counter()
+    slot_acquired = False
+    tmp_dir: Optional[Path] = None
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        prompt = str(req.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Parameter `prompt` diperlukan untuk /flux_generate.")
+
+        assets = _ensure_sd_assets_ready()
+        width = max(256, min(1536, int(req.get("width", 768))))
+        height = max(256, min(1536, int(req.get("height", 512))))
+        steps = max(1, min(30, int(req.get("steps", 4))))
+        cfg_scale = float(req.get("cfg_scale", 1.0))
+        seed = int(req.get("seed", -1))
+        sampling_method = str(req.get("sampling_method") or "euler").strip()
+        negative_prompt = str(req.get("negative_prompt") or "").strip()
+        strength = float(req.get("strength", 0.65))
+        out_format = str(req.get("output_format") or "PNG").upper()
+
+        # Sokongan 1 atau senarai LoRA bersama pemberat
+        loras_spec = req.get("loras")
+        if loras_spec is None and req.get("lora_name"):
+            loras_spec = [{"name": req["lora_name"], "weight": float(req.get("lora_weight", 0.75))}]
+
+        lora_tags: List[str] = []
+        used_loras: List[str] = []
+        if isinstance(loras_spec, list):
+            for entry in loras_spec:
+                if isinstance(entry, str):
+                    l_file = _resolve_lora_filename(entry)
+                    w_val = 0.75
+                elif isinstance(entry, dict):
+                    l_file = _resolve_lora_filename(str(entry.get("name") or ""))
+                    w_val = float(entry.get("weight", 0.75))
+                else:
+                    continue
+                if l_file:
+                    stem = Path(l_file).stem
+                    lora_tags.append(f"<lora:{stem}:{w_val:.2f}>")
+                    used_loras.append(f"{l_file}:{w_val:.2f}")
+
+        effective_prompt = f"{prompt} {' '.join(lora_tags)}".strip() if lora_tags else prompt
+
+        slot_id, threads = POOL_MANAGER.acquire_sd_slot(
+            kind="FLUX",
+            estimated_ram_gb=ESTIMATED_RAM_GB["FLUX"],
+        )
+        slot_acquired = True
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f"mini_flux_s{slot_id}_"))
+        out_png = tmp_dir / "flux_out.png"
+
+        sd_bin_exec, sd_env = _ensure_compatible_sd_cli(Path(assets["sd_cli"]))
+        try:
+            _hp = subprocess.run([str(sd_bin_exec), "--help"], env=sd_env, capture_output=True, text=True, timeout=10)
+            help_txt = f"{_hp.stdout}\n{_hp.stderr}"
+        except Exception:
+            help_txt = ""
+
+        model_flag = "--diffusion-model" if "--diffusion-model" in help_txt else "-m"
+        llm_flag = "--llm" if "--llm" in help_txt else "--t5xxl"
+        init_flag = "--init-img" if "--init-img" in help_txt else "-i"
+
+        cmd: List[str] = [
+            str(sd_bin_exec),
+            model_flag, str(assets["flux_model"]),
+            llm_flag, str(assets["text_encoder"]),
+            "--vae", str(assets["vae"]),
+            "-p", effective_prompt,
+            "-W", str(width),
+            "-H", str(height),
+            "--steps", str(steps),
+            "--cfg-scale", str(cfg_scale),
+            "-s", str(seed),
+            "-t", str(threads),
+            "-o", str(out_png),
+        ]
+        if "--lora-model-dir" in help_txt:
+            cmd.extend(["--lora-model-dir", str(DISK_CACHE_DIR)])
+        if "--sampling-method" in help_txt and sampling_method:
+            cmd.extend(["--sampling-method", sampling_method])
+        if "--diffusion-fa" in help_txt:
+            cmd.append("--diffusion-fa")
+        if negative_prompt:
+            cmd.extend(["-n", negative_prompt])
+
+        init_b64 = str(req.get("init_image_b64") or "").strip()
+        if init_b64:
+            init_png = _decode_b64_to_png_file(init_b64, tmp_dir / "init_img.png")
+            cmd.extend([init_flag, str(init_png), "--strength", str(strength)])
+
+        ref_list = req.get("ref_images_b64") or []
+        if isinstance(ref_list, list):
+            for idx, r_b64 in enumerate(ref_list[:4], start=1):
+                if str(r_b64).strip():
+                    ref_png = _decode_b64_to_png_file(str(r_b64), tmp_dir / f"ref_{idx}.png")
+                    cmd.extend(["-r", str(ref_png)])
+
+        t_inf = time.perf_counter()
+        proc = subprocess.run(cmd, env=sd_env, capture_output=True, text=True, timeout=600)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        if proc.returncode != 0 or not out_png.exists():
+            err_tail = (proc.stderr or proc.stdout or "")[-600:]
+            raise RuntimeError(f"sd-cli FLUX gagal (rc={proc.returncode}): {err_tail}")
+
+        b64_out, actual_dims = _encode_image_file_b64(out_png, out_format=out_format)
+        return {
+            "ok": True,
+            "mode": "FLUX",
+            "model": FLUX_MODEL_FILE,
+            "text_encoder": FLUX_TEXT_ENCODER_FILE,
+            "loras_used": used_loras,
+            "dimensions": actual_dims,
+            "output_format": out_format,
+            "image_b64": b64_out,
+            "metrics": {
+                "slot_id": slot_id,
+                "threads_allocated": threads,
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "pool_snapshot": POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "FLUX", "error": str(exc)}
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if slot_acquired:
+            POOL_MANAGER.release_sd_slot("FLUX")
+
+
+def run_upscale_image(payload_json: str) -> Dict[str, Any]:
+    """
+    Pembesaran resolusi 4x menggunakan sd-cli --mode upscale (RealESRGAN_x4plus / 4x-UltraSharp / Anime 6B).
+    Subprocess tamat serta-merta selepas siap (0 GB RAM semasa melahu, maks 10 serentak).
+    """
+    t_wait = time.perf_counter()
+    slot_acquired = False
+    tmp_dir: Optional[Path] = None
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        img_b64 = str(req.get("image_b64") or "").strip()
+        if not img_b64:
+            raise ValueError("Parameter `image_b64` diperlukan untuk /upscale_image.")
+
+        assets = _ensure_sd_assets_ready()
+        upscaler_name = str(req.get("upscaler_model") or "RealESRGAN_x4plus.safetensors").strip()
+        upscaler_path = _resolve_upscaler_path(upscaler_name)
+        tile_size = max(128, min(1024, int(req.get("tile_size", 512))))
+        repeats = max(1, min(2, int(req.get("repeats", 1))))
+        out_format = str(req.get("output_format") or "PNG").upper()
+
+        slot_id, threads = POOL_MANAGER.acquire_sd_slot(
+            kind="UPSCALE",
+            estimated_ram_gb=ESTIMATED_RAM_GB["UPSCALE"],
+        )
+        slot_acquired = True
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f"mini_up_s{slot_id}_"))
+        in_png = _decode_b64_to_png_file(img_b64, tmp_dir / "up_in.png")
+        out_png = tmp_dir / "up_out.png"
+
+        sd_bin_exec, sd_env = _ensure_compatible_sd_cli(Path(assets["sd_cli"]))
+        cmd: List[str] = [
+            str(sd_bin_exec),
+            "--mode", "upscale",
+            "--upscale-model", str(upscaler_path),
+            "--upscale-repeats", str(repeats),
+            "--upscale-tile-size", str(tile_size),
+            "-i", str(in_png),
+            "-o", str(out_png),
+            "-t", str(threads),
+        ]
+
+        t_inf = time.perf_counter()
+        proc = subprocess.run(cmd, env=sd_env, capture_output=True, text=True, timeout=600)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        if proc.returncode != 0 or not out_png.exists():
+            err_tail = (proc.stderr or proc.stdout or "")[-600:]
+            raise RuntimeError(f"sd-cli Upscale gagal (rc={proc.returncode}): {err_tail}")
+
+        b64_out, actual_dims = _encode_image_file_b64(out_png, out_format=out_format)
+        return {
+            "ok": True,
+            "mode": "UPSCALE",
+            "upscaler_model": upscaler_path.name,
+            "dimensions": actual_dims,
+            "output_format": out_format,
+            "image_b64": b64_out,
+            "metrics": {
+                "slot_id": slot_id,
+                "threads_allocated": threads,
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "pool_snapshot": POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "UPSCALE", "error": str(exc)}
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if slot_acquired:
+            POOL_MANAGER.release_sd_slot("UPSCALE")
+
+
+def run_flux_and_upscale(payload_json: str) -> Dict[str, Any]:
+    """Menjana imej melalui FLUX.2-klein-4B-Q8_0 (melepaskan RAM FLUX dahulu) kemudian upscale 4x."""
+    req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+    gen_res = run_flux_generate(json.dumps(req))
+    if not gen_res.get("ok"):
+        return gen_res
+
+    up_req = {
+        "image_b64": gen_res["image_b64"],
+        "upscaler_model": req.get("upscaler_model", "RealESRGAN_x4plus.safetensors"),
+        "tile_size": int(req.get("tile_size", 512)),
+        "repeats": int(req.get("repeats", 1)),
+        "output_format": req.get("output_format", "PNG"),
+    }
+    up_res = run_upscale_image(json.dumps(up_req))
+    if not up_res.get("ok"):
+        return up_res
+
+    return {
+        "ok": True,
+        "mode": "FLUX_AND_UPSCALE",
+        "model": gen_res["model"],
+        "upscaler_model": up_res["upscaler_model"],
+        "base_dimensions": gen_res["dimensions"],
+        "dimensions": up_res["dimensions"],
+        "loras_used": gen_res["loras_used"],
+        "output_format": up_res["output_format"],
+        "image_b64": up_res["image_b64"],
+        "metrics": {
+            "flux_metrics": gen_res["metrics"],
+            "upscale_metrics": up_res["metrics"],
+            "pool_snapshot": POOL_MANAGER.snapshot(),
+        },
+    }
+
+
 @spaces.GPU(duration=10)
 def gpu_probe_slot() -> Dict[str, Any]:
-    """Penanda syarat startup platform; tidak dipanggil dalam aliran CPU utama."""
+    """Penanda syarat startup platform [wajib]; tidak pernah dipanggil dalam aliran CPU utama."""
     return {"ok": True, "mode": "zero-probe-idle", "checked_at_utc": datetime.now(timezone.utc).isoformat()}
 
 
@@ -651,33 +1225,40 @@ def _background_supervisor() -> None:
 
 threading.Thread(target=_background_supervisor, daemon=True).start()
 
-with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B LLM & VLM (10x Concurrent CPU)") as demo:
+with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 + Upscalers (16 vCPU + 98 GB RAM)") as demo:
     gr.Markdown(
-        "## Mini-Engine Primary — `Qwen3.5-4B-UD-Q4_K_XL` + `mmproj-F16` (16 vCPU + 98 GB RAM)\n"
-        "Menyokong maksimum **10 panggilan serentak** dengan **Auto-Queue** untuk panggilan ke-11+ serta **Auto-Unload RAM** semasa melahu (cache disk kekal)."
+        "## Mini-Engine Primary — 14 Model Cache (16 vCPU + 98 GB RAM | Penampan Selamat 10 GB RAM)\n"
+        "- **LLM & VLM (`Qwen3.5-4B-UD-Q4_K_XL` + `mmproj-F16`):** Maksimum **15 serentak** dengan Auto-Unload semasa melahu.\n"
+        "- **FLUX.2-klein-4B-Q8_0 & 4x Upscalers (`RealESRGAN` / `4x-UltraSharp`):** Maksimum **10 serentak** + Auto-Queue & **0 GB RAM melahu**."
     )
-    status_box = gr.JSON(value=get_health_status, label="Status Cache Disk 2 Model, Konkurensi 10x & Telemetri RAM")
+    status_box = gr.JSON(value=get_health_status, label="Status Cache Disk 14 Model, Konkurensi & Penampan Selamat 10 GB RAM")
     api_in = gr.Textbox(
-        label="API Payload JSON (LLM / VLM)",
+        label="API Payload JSON (LLM / VLM / FLUX / Upscale)",
         value='{"mode": "LLM", "prompt": "List 3 concise photography composition tips.", "temperature": 0.2, "max_tokens": 256}',
         lines=3,
     )
     api_out = gr.JSON(label="API Response JSON")
 
     with gr.Row():
-        health_btn = gr.Button("Semak & Segerak Cache Disk", variant="primary")
-        llm_btn = gr.Button("Jalankan LLM (Teks)", variant="secondary")
-        vlm_btn = gr.Button("Jalankan VLM (Imej + Teks)", variant="secondary")
-        unified_btn = gr.Button("Jalankan Unified (Auto)", variant="secondary")
-        unload_btn = gr.Button("Unload RAM (Kekal Cache Disk)", variant="secondary")
+        health_btn = gr.Button("Semak & Segerak Cache 14 Model", variant="primary")
+        llm_btn = gr.Button("LLM (Teks)", variant="secondary")
+        vlm_btn = gr.Button("VLM (Imej + Teks)", variant="secondary")
+        flux_btn = gr.Button("FLUX.2-klein-4B Q8_0", variant="secondary")
+        up_btn = gr.Button("Upscale 4x", variant="secondary")
+        flux_up_btn = gr.Button("FLUX + Upscale 4x", variant="secondary")
+        unload_btn = gr.Button("Unload RAM Melahu", variant="secondary")
         probe_btn = gr.Button("GPU Probe (Optional)", variant="secondary")
 
     health_btn.click(fn=hydrate_disk_cache, outputs=status_box, api_name="health")
     llm_btn.click(fn=run_llm_inference, inputs=api_in, outputs=api_out, api_name="llm_chat")
     vlm_btn.click(fn=run_vlm_inference, inputs=api_in, outputs=api_out, api_name="vlm_chat")
+    unified_btn = gr.Button("Unified Auto (LLM/VLM)", visible=False)
     unified_btn.click(fn=run_unified_inference, inputs=api_in, outputs=api_out, api_name="generate")
+    flux_btn.click(fn=run_flux_generate, inputs=api_in, outputs=api_out, api_name="flux_generate")
+    up_btn.click(fn=run_upscale_image, inputs=api_in, outputs=api_out, api_name="upscale_image")
+    flux_up_btn.click(fn=run_flux_and_upscale, inputs=api_in, outputs=api_out, api_name="flux_and_upscale")
     unload_btn.click(fn=force_unload_ram, outputs=status_box, api_name="unload")
     probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
 
-demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=128)
+demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
 demo.launch(server_name="0.0.0.0", server_port=7860)

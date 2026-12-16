@@ -1,0 +1,10 @@
+# ==============================================================================
+# EXP05 - KOLEKSI PROM UJIAN LLM (F02) & VLM (F03)
+# Format setiap baris: KOD | MOD | PROMPT
+# ==============================================================================
+LLM_FAST_01|NO_THINK|Give 3 concise commercial stock photography lighting tips in English without markdown bullets.
+LLM_FAST_02|NO_THINK|Write a single descriptive stock photo title (max 12 words) for morning mist over tea plantations in Cameron Highlands.
+LLM_THINK_01|THINK|Analyze why natural authentic smartphone framing outperforms overly airbrushed studio renders in modern editorial stock photography. Keep final answer to 3 crisp sentences.
+LLM_THINK_02|THINK|Suggest 5 high-demand commercial stock photography concepts featuring minimalist workspace setups with natural window light. Keep final answer concise.
+LLM_JSON_01|JSON|Return a valid JSON object with keys "title" (string), "category" (string), and "keywords" (array of 8 lowercase English stock keywords) for a golden hour coastal cliff seascape.
+VLM_AUDIT_01|VLM|Inspect this generated image for commercial stock readiness: verify sharpness, natural lighting balance, structural coherence, and confirm zero text or watermark artifacts.

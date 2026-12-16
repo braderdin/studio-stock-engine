@@ -1,7 +1,7 @@
 name: "B05 - Live Reddit Scenic Art Production (4x Daily MYT)"
 
 "on":
-  schedule:
+#  schedule:
     # Waktu Malaysia (MYT = UTC+8) pada minit ke-5:
     # 12:05 AM MYT (00:05 MYT) -> 16:05 UTC
 #    - cron: "5 16 * * *"

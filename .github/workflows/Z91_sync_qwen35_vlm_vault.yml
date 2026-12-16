@@ -6,7 +6,7 @@ on:
       target_repo:
         description: "Nama repo model PUBLIC baharu di Hugging Face"
         required: true
-        default: "braderdin007/qwen3.5-4b-vlm-gguf"
+        default: "braderdin001/qwen3.5-4b-vlm-gguf"
         type: string
       dry_run:
         description: "Ujian pengesahan sahaja (tanpa muat naik fail)"
@@ -33,7 +33,7 @@ jobs:
 
       - name: "4. Cipta Repo Public & Salin 2 Fail Model Qwen3.5-4B VLM"
         env:
-          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          HF_TOKEN_PIXEL_001: ${{ secrets.HF_TOKEN_PIXEL_001 }}
           TARGET_REPO: ${{ inputs.target_repo }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |

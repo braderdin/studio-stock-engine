@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from huggingface_hub import HfApi, hf_hub_download
 
-DEFAULT_TARGET_REPO = "braderdin007/qwen3.5-4b-vlm-gguf"
+DEFAULT_TARGET_REPO = "braderdin001/qwen3.5-4b-vlm-gguf"
 ENV_LOCAL_PATH = Path("/home/braderdin/studio-stock-engine/.env.local")
 
 MODELS_TO_SYNC = [
@@ -31,9 +31,9 @@ MODELS_TO_SYNC = [
 # 1. PEMUAT TOKEN SSE_HF_TOKEN (ENV / .ENV.LOCAL)
 # ==============================================================================
 def load_sse_hf_token() -> str:
-    token = os.environ.get("SSE_HF_TOKEN", "").strip()
+    token = os.environ.get("HF_TOKEN_PIXEL_001", "").strip()
     if token:
-        print("[TOKEN] Menggunakan SSE_HF_TOKEN daripada persekitaran/GitHub Secret.", flush=True)
+        print("[TOKEN] Menggunakan HF_TOKEN_PIXEL_001 daripada persekitaran/GitHub Secret.", flush=True)
         return token
 
     if ENV_LOCAL_PATH.exists():
@@ -42,14 +42,14 @@ def load_sse_hf_token() -> str:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)
-            if key.strip() == "SSE_HF_TOKEN":
+            if key.strip() == "HF_TOKEN_PIXEL_001":
                 cleaned = val.strip().strip('"').strip("'")
                 if cleaned:
-                    print(f"[TOKEN] Menggunakan SSE_HF_TOKEN daripada {ENV_LOCAL_PATH}.", flush=True)
+                    print(f"[TOKEN] Menggunakan HF_TOKEN_PIXEL_001 daripada {ENV_LOCAL_PATH}.", flush=True)
                     return cleaned
 
     raise RuntimeError(
-        "SSE_HF_TOKEN tidak ditemui dalam os.environ mahupun /home/braderdin/studio-stock-engine/.env.local"
+        "HF_TOKEN_PIXEL_001 tidak ditemui dalam os.environ mahupun /home/braderdin/studio-stock-engine/.env.local"
     )
 
 
@@ -124,7 +124,7 @@ def main() -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Sahkan token SSE_HF_TOKEN dan senarai fail tanpa memuat naik",
+        help="Sahkan token HF_TOKEN_PIXEL_001 dan senarai fail tanpa memuat naik",
     )
     args = parser.parse_args()
 

@@ -1,5 +1,6 @@
 gradio>=5.0.0
 huggingface-hub>=0.28.0
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 llama-cpp-python>=0.3.7
 Pillow>=10.0.0
 psutil>=5.9.0

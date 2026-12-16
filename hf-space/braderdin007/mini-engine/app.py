@@ -18,6 +18,15 @@ from huggingface_hub import hf_hub_download
 from llama_cpp import Llama, llama_chat_format
 from PIL import Image
 
+try:
+    import spaces
+except ImportError:
+    class _FallbackSpaces:
+        @staticmethod
+        def GPU(fn=None, **kwargs):
+            return fn if fn is not None else (lambda f: f)
+    spaces = _FallbackSpaces()
+
 MODEL_REPO = os.getenv("HF_MODEL_REPO", "braderdin007/qwen3.5-4b-vlm-gguf")
 DISK_CACHE_DIR = Path("/tmp/mini_engine_cache")
 DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -30,10 +39,13 @@ MODEL_SPECS: List[Tuple[str, float]] = [
     (MMPROJ_FILE, 600.0),
 ]
 
-MAX_CONCURRENT_CALLS = 10
-DEFAULT_N_CTX = 8192
-CONTAINER_RAM_CAP_GB = 98.0
-SOFT_RAM_UNLOAD_GB = 86.0
+MAX_LLM_CONCURRENT = 15
+MAX_VLM_CONCURRENT = 15
+MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT
+DEFAULT_N_CTX = 16384
+DEFAULT_MAX_TOKENS = 12288
+CONTAINER_RAM_CAP_GB = 100.0
+SOFT_RAM_UNLOAD_GB = 94.0
 IDLE_UNLOAD_SECONDS = 60.0
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
@@ -142,7 +154,7 @@ def hydrate_disk_cache(force: bool = False) -> Dict[str, Any]:
                 cached_list.append({
                     "file": fname,
                     "size_mb": round(target.stat().st_size / (1024 ** 2), 2),
-                    "path": str(target),
+                    "cache_location": str(target),
                 })
 
             CACHE_STATUS.update({
@@ -236,11 +248,22 @@ class ModelWorkerSlot:
 
 
 class ConcurrentModelPoolManager:
-    def __init__(self, max_concurrent: int = MAX_CONCURRENT_CALLS) -> None:
-        self.max_concurrent = max_concurrent
-        self._sem = threading.BoundedSemaphore(max_concurrent)
+    def __init__(
+        self,
+        max_llm_concurrent: int = MAX_LLM_CONCURRENT,
+        max_vlm_concurrent: int = MAX_VLM_CONCURRENT,
+    ) -> None:
+        self.max_llm_concurrent = max_llm_concurrent
+        self.max_vlm_concurrent = max_vlm_concurrent
+        self.max_concurrent = max_llm_concurrent + max_vlm_concurrent
+        self._sems: Dict[str, threading.BoundedSemaphore] = {
+            "LLM": threading.BoundedSemaphore(max_llm_concurrent),
+            "VLM": threading.BoundedSemaphore(max_vlm_concurrent),
+        }
         self._pool_lock = threading.Lock()
         self._workers: List[ModelWorkerSlot] = []
+        self._active_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0}
+        self._queued_by_kind: Dict[str, int] = {"LLM": 0, "VLM": 0}
         self._active_calls = 0
         self._queued_waiting = 0
         self._total_queued_events = 0
@@ -250,29 +273,35 @@ class ConcurrentModelPoolManager:
 
     def _compute_optimal_threads(self, concurrent_count: int) -> int:
         total_vcpus = get_container_cpu_stats()["total_usable_vcpus"]
-        return max(2, min(16, total_vcpus // max(1, concurrent_count)))
+        return max(1, min(16, total_vcpus // max(1, concurrent_count)))
 
     def acquire_worker(self, kind: str, n_ctx: int = DEFAULT_N_CTX) -> ModelWorkerSlot:
+        norm_kind = "VLM" if str(kind).upper() == "VLM" else "LLM"
+        sem = self._sems[norm_kind]
+        kind_limit = self.max_vlm_concurrent if norm_kind == "VLM" else self.max_llm_concurrent
         with self._pool_lock:
             self._queued_waiting += 1
-            if self._active_calls >= self.max_concurrent:
+            self._queued_by_kind[norm_kind] += 1
+            if self._active_by_kind[norm_kind] >= kind_limit:
                 self._total_queued_events += 1
 
-        self._sem.acquire()
+        sem.acquire()
         try:
             with self._pool_lock:
                 self._queued_waiting = max(0, self._queued_waiting - 1)
+                self._queued_by_kind[norm_kind] = max(0, self._queued_by_kind[norm_kind] - 1)
                 self._active_calls += 1
+                self._active_by_kind[norm_kind] += 1
                 active_now = self._active_calls
 
                 # 1. Cuba guna semula worker sedia ada yang melahu bagi jenis sama
                 for w in self._workers:
-                    if not w.in_use and w.kind == kind and w.n_ctx == n_ctx:
+                    if not w.in_use and w.kind == norm_kind and w.n_ctx == n_ctx:
                         w.in_use = True
                         w.last_used = time.time()
                         return w
 
-                # 2. Jika RAM menghampiri had lembut, kosongkan worker melahu jenis lain dahulu
+                # 2. Jika RAM menghampiri had lembut, kosongkan worker melahu dahulu
                 ram = get_container_ram_stats()
                 if ram["ram_used_gb"] >= SOFT_RAM_UNLOAD_GB:
                     self._evict_idle_workers_locked()
@@ -287,27 +316,30 @@ class ConcurrentModelPoolManager:
                 threads = self._compute_optimal_threads(active_now)
 
             # Cipta worker di luar kunci supaya tidak menyekat panggilan serentak lain
-            new_worker = ModelWorkerSlot(slot_id=slot_id, kind=kind, threads=threads, n_ctx=n_ctx)
+            new_worker = ModelWorkerSlot(slot_id=slot_id, kind=norm_kind, threads=threads, n_ctx=n_ctx)
             with self._pool_lock:
                 self._workers.append(new_worker)
             return new_worker
         except Exception:
             with self._pool_lock:
                 self._active_calls = max(0, self._active_calls - 1)
+                self._active_by_kind[norm_kind] = max(0, self._active_by_kind[norm_kind] - 1)
                 if self._active_calls == 0:
                     self._last_idle_ts = time.time()
-            self._sem.release()
+            sem.release()
             raise
 
-    def release_worker(self, worker: Optional[ModelWorkerSlot]) -> None:
+    def release_worker(self, worker: Optional[ModelWorkerSlot], kind: str = "LLM") -> None:
+        norm_kind = "VLM" if (worker.kind if worker is not None else str(kind).upper()) == "VLM" else "LLM"
         with self._pool_lock:
             if worker is not None:
                 worker.in_use = False
                 worker.last_used = time.time()
             self._active_calls = max(0, self._active_calls - 1)
+            self._active_by_kind[norm_kind] = max(0, self._active_by_kind[norm_kind] - 1)
             if self._active_calls == 0:
                 self._last_idle_ts = time.time()
-        self._sem.release()
+        self._sems[norm_kind].release()
 
     def _evict_oldest_idle_worker_locked(self) -> bool:
         idle_list = [w for w in self._workers if not w.in_use]
@@ -354,9 +386,15 @@ class ConcurrentModelPoolManager:
         vlm_loaded = sum(1 for w in self._workers if w.kind == "VLM")
         return {
             **ram,
+            "max_llm_concurrent": self.max_llm_concurrent,
+            "max_vlm_concurrent": self.max_vlm_concurrent,
             "max_concurrent_limit": self.max_concurrent,
             "active_calls_now": self._active_calls,
+            "active_llm_calls": self._active_by_kind["LLM"],
+            "active_vlm_calls": self._active_by_kind["VLM"],
             "queued_calls_waiting": self._queued_waiting,
+            "queued_llm_waiting": self._queued_by_kind["LLM"],
+            "queued_vlm_waiting": self._queued_by_kind["VLM"],
             "total_queued_events": self._total_queued_events,
             "workers_in_ram_total": len(self._workers),
             "llm_workers_in_ram": llm_loaded,
@@ -370,7 +408,10 @@ class ConcurrentModelPoolManager:
             return self.snapshot_locked()
 
 
-POOL_MANAGER = ConcurrentModelPoolManager(max_concurrent=MAX_CONCURRENT_CALLS)
+POOL_MANAGER = ConcurrentModelPoolManager(
+    max_llm_concurrent=MAX_LLM_CONCURRENT,
+    max_vlm_concurrent=MAX_VLM_CONCURRENT,
+)
 
 
 # ==============================================================================
@@ -409,15 +450,16 @@ def run_llm_inference(payload_json: str) -> Dict[str, Any]:
         if not prompt and not messages:
             raise ValueError("Parameter `prompt` atau `messages` diperlukan.")
 
-        system_prompt = str(req.get("system_prompt") or "You are a precise, helpful AI assistant.").strip()
+        system_prompt = str(req.get("system_prompt") or "").strip()
         temperature = float(req.get("temperature", 0.25))
         top_p = float(req.get("top_p", 0.85))
         top_k = int(req.get("top_k", 30))
         repeat_penalty = float(req.get("repeat_penalty", 1.12))
-        max_tokens = int(req.get("max_tokens", 2048))
+        max_tokens = int(req.get("max_tokens", DEFAULT_MAX_TOKENS))
         n_ctx = int(req.get("n_ctx", DEFAULT_N_CTX))
         strip_think = bool(req.get("strip_think", True))
         json_mode = bool(req.get("json_mode", False))
+        enable_thinking = req.get("enable_thinking", None)
 
         worker = POOL_MANAGER.acquire_worker(kind="LLM", n_ctx=n_ctx)
         queue_wait_sec = round(time.perf_counter() - t_wait, 3)
@@ -425,11 +467,13 @@ def run_llm_inference(payload_json: str) -> Dict[str, Any]:
         chat_msgs: List[Dict[str, Any]]
         if isinstance(messages, list) and messages:
             chat_msgs = messages
-        else:
+        elif system_prompt:
             chat_msgs = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ]
+        else:
+            chat_msgs = [{"role": "user", "content": prompt}]
 
         kwargs: Dict[str, Any] = {
             "messages": chat_msgs,
@@ -443,7 +487,16 @@ def run_llm_inference(payload_json: str) -> Dict[str, Any]:
             kwargs["response_format"] = {"type": "json_object"}
 
         t_inf = time.perf_counter()
-        result = worker.model.create_chat_completion(**kwargs)
+        if enable_thinking is not None:
+            try:
+                result = worker.model.create_chat_completion(
+                    **kwargs,
+                    chat_template_kwargs={"enable_thinking": bool(enable_thinking)},
+                )
+            except TypeError:
+                result = worker.model.create_chat_completion(**kwargs)
+        else:
+            result = worker.model.create_chat_completion(**kwargs)
         infer_sec = round(time.perf_counter() - t_inf, 3)
 
         raw_content = result["choices"][0]["message"]["content"] or ""
@@ -466,7 +519,7 @@ def run_llm_inference(payload_json: str) -> Dict[str, Any]:
     except Exception as exc:
         return {"ok": False, "mode": "LLM", "error": str(exc)}
     finally:
-        POOL_MANAGER.release_worker(worker)
+        POOL_MANAGER.release_worker(worker, kind="LLM")
 
 
 def run_vlm_inference(payload_json: str) -> Dict[str, Any]:
@@ -475,35 +528,36 @@ def run_vlm_inference(payload_json: str) -> Dict[str, Any]:
     worker: Optional[ModelWorkerSlot] = None
     try:
         req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
-        prompt = str(req.get("prompt") or req.get("user_prompt") or "Describe and inspect this image accurately.").strip()
+        prompt = str(req.get("prompt") or req.get("user_prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Parameter `prompt` diperlukan untuk VLM.")
         image_raw = str(req.get("image_b64") or req.get("image_url") or req.get("image") or "").strip()
         if not image_raw:
             raise ValueError("Parameter `image_b64` atau `image_url` diperlukan untuk VLM.")
 
         data_uri = _normalize_image_to_data_uri(image_raw)
-        system_prompt = str(req.get("system_prompt") or "You are an accurate visual inspection assistant.").strip()
+        system_prompt = str(req.get("system_prompt") or "").strip()
         temperature = float(req.get("temperature", 0.2))
         top_p = float(req.get("top_p", 0.85))
         top_k = int(req.get("top_k", 30))
         repeat_penalty = float(req.get("repeat_penalty", 1.12))
-        max_tokens = int(req.get("max_tokens", 1536))
+        max_tokens = int(req.get("max_tokens", DEFAULT_MAX_TOKENS))
         n_ctx = int(req.get("n_ctx", DEFAULT_N_CTX))
         strip_think = bool(req.get("strip_think", True))
         json_mode = bool(req.get("json_mode", False))
+        enable_thinking = req.get("enable_thinking", None)
 
         worker = POOL_MANAGER.acquire_worker(kind="VLM", n_ctx=n_ctx)
         queue_wait_sec = round(time.perf_counter() - t_wait, 3)
 
-        chat_msgs = [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": data_uri}},
-                    {"type": "text", "text": prompt},
-                ],
-            },
-        ]
+        user_msg = {
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": data_uri}},
+                {"type": "text", "text": prompt},
+            ],
+        }
+        chat_msgs = [{"role": "system", "content": system_prompt}, user_msg] if system_prompt else [user_msg]
 
         kwargs: Dict[str, Any] = {
             "messages": chat_msgs,
@@ -517,7 +571,16 @@ def run_vlm_inference(payload_json: str) -> Dict[str, Any]:
             kwargs["response_format"] = {"type": "json_object"}
 
         t_inf = time.perf_counter()
-        result = worker.model.create_chat_completion(**kwargs)
+        if enable_thinking is not None:
+            try:
+                result = worker.model.create_chat_completion(
+                    **kwargs,
+                    chat_template_kwargs={"enable_thinking": bool(enable_thinking)},
+                )
+            except TypeError:
+                result = worker.model.create_chat_completion(**kwargs)
+        else:
+            result = worker.model.create_chat_completion(**kwargs)
         infer_sec = round(time.perf_counter() - t_inf, 3)
 
         raw_content = result["choices"][0]["message"]["content"] or ""
@@ -540,7 +603,7 @@ def run_vlm_inference(payload_json: str) -> Dict[str, Any]:
     except Exception as exc:
         return {"ok": False, "mode": "VLM", "error": str(exc)}
     finally:
-        POOL_MANAGER.release_worker(worker)
+        POOL_MANAGER.release_worker(worker, kind="VLM")
 
 
 def run_unified_inference(payload_json: str) -> Dict[str, Any]:
@@ -550,6 +613,12 @@ def run_unified_inference(payload_json: str) -> Dict[str, Any]:
     if mode == "VLM" or has_img:
         return run_vlm_inference(json.dumps(req))
     return run_llm_inference(json.dumps(req))
+
+
+@spaces.GPU(duration=10)
+def gpu_probe_slot() -> Dict[str, Any]:
+    """Penanda syarat startup platform; tidak dipanggil dalam aliran CPU utama."""
+    return {"ok": True, "mode": "zero-probe-idle", "checked_at_utc": datetime.now(timezone.utc).isoformat()}
 
 
 def force_unload_ram() -> Dict[str, Any]:
@@ -601,12 +670,14 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B LLM & VLM (10x Concurre
         vlm_btn = gr.Button("Jalankan VLM (Imej + Teks)", variant="secondary")
         unified_btn = gr.Button("Jalankan Unified (Auto)", variant="secondary")
         unload_btn = gr.Button("Unload RAM (Kekal Cache Disk)", variant="secondary")
+        probe_btn = gr.Button("GPU Probe (Optional)", variant="secondary")
 
     health_btn.click(fn=hydrate_disk_cache, outputs=status_box, api_name="health")
     llm_btn.click(fn=run_llm_inference, inputs=api_in, outputs=api_out, api_name="llm_chat")
     vlm_btn.click(fn=run_vlm_inference, inputs=api_in, outputs=api_out, api_name="vlm_chat")
     unified_btn.click(fn=run_unified_inference, inputs=api_in, outputs=api_out, api_name="generate")
     unload_btn.click(fn=force_unload_ram, outputs=status_box, api_name="unload")
+    probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
 
-demo.queue(default_concurrency_limit=MAX_CONCURRENT_CALLS, max_size=128)
+demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=128)
 demo.launch(server_name="0.0.0.0", server_port=7860)

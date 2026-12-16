@@ -1,0 +1,9 @@
+{
+  "engine": "E05",
+  "active_db": "E05_pixel_archive_001.db",
+  "shard_number": 1,
+  "max_size_mb": 30.0,
+  "current_size_mb": 0.004,
+  "assets_in_active_shard": 1,
+  "updated_at_utc": "2026-12-15T18:55:04.239869+00:00"
+}

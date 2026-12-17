@@ -1,0 +1,12 @@
+{
+  "engine": "live_engine_creative",
+  "active_db": "G_creative_archive_001.db",
+  "shard_number": 1,
+  "max_size_mb": 30.0,
+  "current_size_mb": 0.0352,
+  "total_shards": 1,
+  "shards": [
+    "G_creative_archive_001.db"
+  ],
+  "updated_at_utc": "2026-12-17T16:15:53.294560+00:00"
+}

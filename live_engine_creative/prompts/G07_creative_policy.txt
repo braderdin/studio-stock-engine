@@ -1,0 +1,22 @@
+# G07_creative_policy.txt
+# Tetapan global enjin live_engine_creative (G01-G07)
+
+ENGINE_NAME=live_engine_creative
+DATA_SUBDIR=data/G_creative
+DB_SHARD_MAX_MB=30.0
+REDIS_KEY_PREFIX=sse:g_creative:
+REDIS_WWW_SESSION_KEY=sse:g01:ss_www:session_state
+REDIS_DEDUP_TTL_DAYS=365
+VECTOR_NAMESPACE=g_creative_styles
+VECTOR_ENRICH_TOP_K=3
+VLM_MAX_DIM_PX=512
+ALLOWED_ASPECT_RATIOS=3:2,2:3,16:9,9:16,4:3,3:4,1:1
+MAX_LORAS_PER_IMAGE=2
+ALLOWED_LORAS=comic,koni_animestyle,scribbly-doodle,pixelart
+JPEG_QUALITY=100
+TARGET_DPI=300
+MIN_OUTPUT_MB=5.0
+TARGET_MAX_OUTPUT_MB=19.0
+MIN_MEGAPIXELS=4.0
+TELEGRAM_CHANNEL_ALIAS=storage_01
+TELEGRAM_UPLOAD_DELAY_SEC=3.5

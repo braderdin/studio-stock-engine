@@ -236,3 +236,4 @@ tools/data/Z96_full_a01_to_a12_integration_test/
 !data/B05/*.db
 !data/B05/*.json
 data/C04/C05_shutterstock_state.json
+data/G_creative/G01_ss_www_state.json

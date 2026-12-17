@@ -1,0 +1,23 @@
+# G01_seed_keywords.txt
+# Senarai tema carian benih untuk https://www.shutterstock.com/
+# Satu tema/kata kunci per baris. Baris bermula dengan # diabaikan.
+
+# 8 Tema Utama Asal
+holiday background
+happy holidays
+hanukkah
+santa hat
+snowflakes
+happy new year
+merry christmas
+christmas tree
+
+# Tema Tambahan Berkaitan (Bermusim & Latar Bersih)
+winter holiday background
+christmas ornaments
+christmas frame border
+golden bokeh holiday
+festive greeting card
+new year 2027
+winter wonderland illustration
+holly berries wreath

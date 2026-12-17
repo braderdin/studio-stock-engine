@@ -1,0 +1,10 @@
+# G05_metadata_profiles.txt
+# Profil metadata perisian komputer untuk eksperimen A/B kelulusan di Shutterstock.
+# Format: PROFILE_ID | Software | CreatorTool | Artist | ColorSpace | Notes
+
+PS_WIN_2025 | Adobe Photoshop 26.2 (Windows) | Adobe Photoshop 26.2 (Windows) | Creative Design Studio | sRGB | Export JPEG Quality 100 dari Photoshop Windows
+PS_MAC_2025 | Adobe Photoshop 26.1 (Macintosh) | Adobe Photoshop 26.1 (Macintosh) | Visual Craft Desk | sRGB | Export JPEG Quality 100 dari Photoshop macOS
+AI_EXPORT_WIN | Adobe Illustrator 29.1 (Windows) | Adobe Illustrator 29.1 (Windows) | Vector Graphic Desk | sRGB | Rasterized high-res artwork export
+LR_CLASSIC_WIN | Adobe Photoshop Lightroom Classic 14.1 (Windows) | Adobe Photoshop Lightroom Classic 14.1 (Windows) | Seasonal Media Archive | sRGB | High quality catalog export
+AFFINITY_V2 | Affinity Photo 2.5.7 | Serif Affinity Photo 2.5.7 | Digital Studio Works | sRGB | Desktop raster editing export
+GIMP_210 | GIMP 2.10.38 | GNU Image Manipulation Program 2.10.38 | Open Creative Lab | sRGB | Open-source desktop image editor export

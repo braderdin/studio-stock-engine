@@ -83,7 +83,7 @@ MOOD_PRESETS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-_THINK_BLOCK_RE = re.compile(r"<think>(.*?)</think>", flags=re.DOTALL | re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think>([\s\S]*?)(?:</think>|$)", flags=re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE | re.MULTILINE)
 
 

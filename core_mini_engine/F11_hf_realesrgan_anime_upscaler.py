@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -144,9 +145,11 @@ class MiniRealESRGANAnimeUpscaler:
                         fixed.save(out_p, format="JPEG", quality=96, subsampling=0)
                     else:
                         fixed.save(out_p, format="PNG")
-                    sha256_hex, file_size = self.guard.save_b64_image_to_file(
-                        self.guard.encode_image_file_to_b64(out_p), out_p
-                    )
+                    _h = hashlib.sha256()
+                    with open(out_p, "rb") as _fh:
+                        for _chunk in iter(lambda: _fh.read(65536), b""):
+                            _h.update(_chunk)
+                    sha256_hex, file_size = _h.hexdigest(), out_p.stat().st_size
 
         out_meta = inspect_image_dimensions(out_p)
         s_metrics = raw_res.get("metrics") if isinstance(raw_res.get("metrics"), dict) else {}
@@ -186,7 +189,7 @@ class MiniRealESRGANAnimeUpscaler:
             "default_tile_size": DEFAULT_TILE_SIZE,
             "scale_factor": 4,
             "commercial_min_megapixels": COMMERCIAL_MIN_MEGAPIXELS,
-            "max_concurrent_server_slots": 10,
+            "max_concurrent_server_slots": 2,
             "idle_ram_gb": 0.0,
         }
 

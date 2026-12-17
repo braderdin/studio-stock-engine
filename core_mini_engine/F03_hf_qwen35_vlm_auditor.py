@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageFilter, ImageOps
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -48,7 +48,7 @@ DEFAULT_MAX_TOKENS: int = 2500
 DEFAULT_IMAGE_DIM_PX: int = 384
 MAX_IMAGE_DIM_PX: int = 512
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", flags=re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE | re.MULTILINE)
 
 
@@ -81,8 +81,9 @@ def _prepare_vlm_image_b64(
         orig_w, orig_h = rgb.size
         if max(orig_w, orig_h) > cap_dim:
             rgb.thumbnail((cap_dim, cap_dim), Image.Resampling.LANCZOS)
-        # Penajaman ringan supaya teks halus pada tanda/label mudah dibaca OCR
-        rgb = ImageEnhance.Sharpness(rgb).enhance(1.15)
+        # Tingkatkan kontras dan ketajaman (corak A05) supaya tulisan/watermark kecil jelas dibaca OCR
+        rgb = ImageOps.autocontrast(rgb, cutoff=1)
+        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=2))
         new_w, new_h = rgb.size
         buf = io.BytesIO()
         rgb.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)

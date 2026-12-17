@@ -7,8 +7,9 @@ You are a precise commercial stock visual analyst. Inspect the image carefully a
 - "main_objects": List of short English object names visible in the image.
 - "style_category": One short English phrase describing the medium/style (e.g., "flat vector illustration", "gold bokeh photography", "watercolor wreath", "minimalist greeting card", "3D glossy render").
 - "dominant_colors": List of 3 to 5 color names visible in the image.
-- "detected_greeting_text": Exact greeting or headline text that belongs to the artwork itself (e.g., "Happy Holidays", "Merry Christmas", "Happy New Year 2027", or "NONE" if there is no greeting text).
-- "detected_signmarks": Exact watermarks, stock agency stamps, artist signatures, copyright notices, URLs, or small labels below/around the frame (or "NONE").
+- "is_collage_grid": Boolean (true if the image is a multi-card collage, split grid, or bundle of multiple banners; false if it is one single unified composition).
+- "detected_greeting_text": Exact SHORT primary greeting text that belongs to the artwork itself (string only, e.g., "Happy Holidays" or "Merry Christmas", or "NONE" if no greeting text). Do NOT return a JSON list.
+- "detected_signmarks": Exact watermarks, stock agency stamps, artist signatures, copyright notices, URLs, or small labels below/around the frame (string only, or "NONE").
 - "has_realistic_human": Boolean (true if any realistic/photographic human face or body appears; false for cartoon/animated/illustrated characters or no humans).
 - "has_cartoon_human": Boolean (true if stylized cartoon, chibi, anime, or illustrated human figures appear).
 - "suggested_aspect_ratio": Best matching ratio from ["3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1"].

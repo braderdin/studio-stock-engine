@@ -44,7 +44,6 @@ from core_mini_engine.F04_hf_flux2_klein_t2i_engine import (
     ASPECT_RATIO_BASE_DIMS,
     get_mini_flux_base_engine,
 )
-from core_mini_engine.F09_hf_realesrgan_photo_upscaler import get_mini_photo_upscaler
 from G06_creative_db_vector_store import load_creative_policy
 
 TEMP_RENDERS_DIR = PROJECT_ROOT / "temp" / "g04_renders"
@@ -79,9 +78,22 @@ LORA_REGISTRY: Dict[str, Dict[str, Any]] = {
 }
 
 UPSCALER_MODEL_MAP: Dict[str, str] = {
-    "photo": "RealESRGAN_x4plus.safetensors",
     "ultrasharp": "4x-UltraSharp.pth",
     "anime": "RealESRGAN_x4plus_anime_6B.pth",
+}
+
+FLUX_COMPACT_RATIOS: Dict[str, Dict[str, Any]] = {
+    "16:9": {"flux_w": 704, "flux_h": 400, "target_w": 3200, "target_h": 1800, "target_mp": 5.76},
+    "9:16": {"flux_w": 400, "flux_h": 704, "target_w": 1800, "target_h": 3200, "target_mp": 5.76},
+    "3:2":  {"flux_w": 624, "flux_h": 416, "target_w": 3000, "target_h": 2000, "target_mp": 6.00},
+    "2:3":  {"flux_w": 416, "flux_h": 624, "target_w": 2000, "target_h": 3000, "target_mp": 6.00},
+    "4:3":  {"flux_w": 640, "flux_h": 480, "target_w": 2880, "target_h": 2160, "target_mp": 6.22},
+    "3:4":  {"flux_w": 480, "flux_h": 640, "target_w": 2160, "target_h": 2880, "target_mp": 6.22},
+    "1:1":  {"flux_w": 512, "flux_h": 512, "target_w": 2560, "target_h": 2560, "target_mp": 6.55},
+    "2:1":  {"flux_w": 736, "flux_h": 368, "target_w": 3200, "target_h": 1600, "target_mp": 5.12},
+    "21:9": {"flux_w": 768, "flux_h": 336, "target_w": 3360, "target_h": 1440, "target_mp": 4.84},
+    "5:4":  {"flux_w": 640, "flux_h": 512, "target_w": 2560, "target_h": 2048, "target_mp": 5.24},
+    "4:5":  {"flux_w": 512, "flux_h": 640, "target_w": 2048, "target_h": 2560, "target_mp": 5.24},
 }
 
 console = Console()
@@ -126,17 +138,8 @@ def _upscale_via_endpoint(
     tile_size: int = 512,
 ) -> Dict[str, Any]:
     """Pembesaran 4x melalui F09 (untuk `photo`) atau `/upscale_image` terus (untuk `ultrasharp`/`anime`)."""
-    alias = upscaler_alias if upscaler_alias in UPSCALER_MODEL_MAP else "photo"
+    alias = upscaler_alias if upscaler_alias in UPSCALER_MODEL_MAP else "anime"
     model_file = UPSCALER_MODEL_MAP[alias]
-
-    if alias == "photo":
-        return get_mini_photo_upscaler().upscale_photo_4x(
-            input_image_path=input_path,
-            output_path=output_path,
-            tile_size=tile_size,
-            output_format="PNG",
-            task_tag="G04_UPSCALE_PHOTO",
-        )
 
     guard = get_mini_space_guard()
     payload: Dict[str, Any] = {
@@ -210,7 +213,7 @@ def render_and_upscale_item(
     source_id = str(g03_item.get("source_id") or "gsrc_unknown")
     asset_id = _build_asset_id(source_id)
     ratio = str(g03_item.get("aspect_ratio") or "3:2").strip()
-    if ratio not in ASPECT_RATIO_BASE_DIMS:
+    if ratio not in FLUX_COMPACT_RATIOS:
         ratio = "3:2"
 
     raw_loras = g03_item.get("recommended_loras") or []
@@ -219,13 +222,14 @@ def render_and_upscale_item(
 
     upscaler_alias = str(g03_item.get("recommended_upscaler") or "").strip().lower()
     if upscaler_alias not in UPSCALER_MODEL_MAP:
-        upscaler_alias = "anime" if lora_payload else "photo"
+        upscaler_alias = "anime"
 
     base_png = TEMP_RENDERS_DIR / f"{asset_id}_base.png"
     upscaled_png = TEMP_RENDERS_DIR / f"{asset_id}_upscaled.png"
 
     if dry_run:
-        bw, bh = ASPECT_RATIO_BASE_DIMS[ratio]
+        _r = FLUX_COMPACT_RATIOS[ratio]
+        bw, bh = int(_r["flux_w"]), int(_r["flux_h"])
         return {
             "ok": True,
             "mode": "DRY_RUN",
@@ -373,10 +377,9 @@ if __name__ == "__main__":
             "module": "G04_flux_lora_upscale_renderer",
             "mode": "DRY_RUN",
             "flux_module": "core_mini_engine.F04_hf_flux2_klein_t2i_engine",
-            "photo_upscaler_module": "core_mini_engine.F09_hf_realesrgan_photo_upscaler",
             "supported_loras": list(LORA_REGISTRY.keys()),
             "upscaler_model_map": UPSCALER_MODEL_MAP,
-            "aspect_ratio_presets": {k: f"{v[0]}x{v[1]} -> {v[0]*4}x{v[1]*4}" for k, v in ASPECT_RATIO_BASE_DIMS.items()},
+            "aspect_ratio_presets": {k: f"{v['flux_w']}x{v['flux_h']} -> {v['target_w']}x{v['target_h']} ({v['target_mp']} MP)" for k, v in FLUX_COMPACT_RATIOS.items()},
             "temp_renders_dir": str(TEMP_RENDERS_DIR),
             "default_input_json": str(DEFAULT_G03_JSON),
             "default_output_json": str(DEFAULT_G04_JSON),

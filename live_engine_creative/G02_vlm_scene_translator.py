@@ -43,8 +43,8 @@ VLM_PROMPT_PATH = ENGINE_DIR / "prompts" / "G02_vlm_describe_prompt.txt"
 DEFAULT_G01_JSON = PROJECT_ROOT / "temp" / "g01_harvested_sources.json"
 DEFAULT_G02_JSON = PROJECT_ROOT / "temp" / "g02_vlm_translated.json"
 
-ALLOWED_RATIOS = {"3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1"}
-_THINK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+ALLOWED_RATIOS = {"3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1", "2:1", "21:9", "5:4", "4:5"}
+_THINK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", flags=re.IGNORECASE)
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE | re.MULTILINE)
 
 console = Console()
@@ -154,12 +154,13 @@ def translate_reference_image(
 
     hint_line = f" Search theme hint: '{keyword}'." if keyword else ""
     user_prompt = (
-        f"Analyze reference image [{image_index}/{total_images}] at full visual detail.{hint_line} "
-        "Describe every subject, placement, copy space, background texture, lighting, color palette, "
-        "and artistic medium without truncating. Carefully separate any greeting/headline text that "
-        "belongs to the artwork (detected_greeting_text) from watermarks, stock logos, signatures, "
-        "or small bottom-edge signmarks (detected_signmarks). Distinguish realistic photographic humans "
-        "(has_realistic_human) from cartoon/illustrated characters (has_cartoon_human). "
+        f"Analyze reference image [{image_index}/{total_images}] in rich, concrete English detail.{hint_line} "
+        "Write scene_description_en at approximately 90 to 140 words covering: main subjects and shapes, "
+        "exact spatial layout and empty copy space, dominant colors and gradients, lighting and shadow style, "
+        "surface texture and original artistic medium, overall mood, and any elements that should be redesigned. "
+        "Carefully separate any greeting/headline text belonging to the artwork (detected_greeting_text) from "
+        "watermarks, stock agency logos, signatures, or ID numbers (detected_signmarks). Distinguish realistic "
+        "photographic humans (has_realistic_human) from cartoon/illustrated characters (has_cartoon_human). "
         "Return VALID JSON ONLY."
     )
 

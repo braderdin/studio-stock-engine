@@ -43,7 +43,7 @@ LLM_PROMPT_PATH = ENGINE_DIR / "prompts" / "G03_llm_restyle_system.txt"
 DEFAULT_G02_JSON = PROJECT_ROOT / "temp" / "g02_vlm_translated.json"
 DEFAULT_G03_JSON = PROJECT_ROOT / "temp" / "g03_restyled_prompts.json"
 
-ALLOWED_UPSCALERS = {"photo", "ultrasharp", "anime"}
+ALLOWED_UPSCALERS = {"ultrasharp", "anime"}
 
 BANNED_PROMPT_TERMS_RE = re.compile(
     r"\b("
@@ -164,7 +164,7 @@ def restyle_from_vlm_item(
     Teks VLM dihantar penuh tanpa pemotongan.
     """
     pol = load_creative_policy()
-    allowed_ratios = [x.strip() for x in pol.get("ALLOWED_ASPECT_RATIOS", "3:2,2:3,16:9,9:16,4:3,3:4,1:1").split(",") if x.strip()]
+    allowed_ratios = [x.strip() for x in pol.get("ALLOWED_ASPECT_RATIOS", "3:2,2:3,16:9,9:16,4:3,3:4,1:1,2:1,21:9,5:4,4:5,2:1,21:9,5:4,4:5").split(",") if x.strip()]
     allowed_loras = [x.strip() for x in pol.get("ALLOWED_LORAS", "comic,koni_animestyle,scribbly-doodle,pixelart").split(",") if x.strip()]
     max_loras = max(0, min(2, int(pol.get("MAX_LORAS_PER_IMAGE", "2"))))
 
@@ -244,11 +244,13 @@ def restyle_from_vlm_item(
     }
 
     user_prompt = (
-        "Redesign this visual concept into a FRESH, original English commercial stock prompt. "
-        "Keep every useful detail from vlm_full_description_untruncated but transform the style, "
-        "palette, and layout so it is clearly distinct from the source. "
+        "Use vlm_full_description_untruncated freely as creative inspiration to craft a FRESH, "
+        "original English commercial stock artwork prompt. "
+        "MANDATORY: Choose a clearly DIFFERENT artistic style and medium from source_style_category "
+        "(e.g. watercolor, gouache, papercut, risograph, pastel chalk, ink illustration, or 3D clay). "
+        "Do NOT embed any text, letters, words, or typography inside the image — leave clean copy space instead. "
         "Strip every signmark/watermark listed in detected_signmarks_TO_STRIP. "
-        "Preserve detected_greeting_text_TO_KEEP if it is not 'NONE'. "
+        "Add rich, related commercial stock keywords matching the theme and visual style. "
         "Return VALID JSON ONLY matching the required schema.\n\n"
         f"{json.dumps(user_payload, ensure_ascii=False, indent=2)}"
     )
@@ -260,9 +262,9 @@ def restyle_from_vlm_item(
         user_prompt=user_prompt,
         system_prompt=sys_prompt,
         mood_code="M6_KREATIF_INSPIRASI",
-        n_ctx=16384,
-        max_tokens=4096,
-        enable_thinking=False,
+        n_ctx=8192,
+        max_tokens=5000,
+        enable_thinking=True,
         max_json_retries=2,
         task_tag=f"G03_RESTYLE_{source_id}",
     )
@@ -290,12 +292,12 @@ def restyle_from_vlm_item(
 
     raw_upscaler = str(data.get("recommended_upscaler") or "").strip().lower()
     if raw_upscaler not in ALLOWED_UPSCALERS:
-        raw_upscaler = "anime" if clean_loras else "photo"
+        raw_upscaler = "anime"
 
     raw_ratio = str(data.get("aspect_ratio") or suggested_ratio).strip()
     ratio = raw_ratio if raw_ratio in allowed_ratios else suggested_ratio
 
-    kept_greeting = greeting_in if (greeting_in and greeting_in.upper() != "NONE") else "NONE"
+    kept_greeting = "NONE"  # Imej bebas teks terbenam (utamakan copy space bersih)
     title_clean = sanitize_prompt_and_text(str(data.get("title_en") or f"Festive {keyword.title()} Design"), signmark_in)[:75]
     desc_clean = sanitize_prompt_and_text(str(data.get("description_en") or f"Original festive {keyword} illustration with clean layout and rich colors."), signmark_in)
     if len(desc_clean) > 198:

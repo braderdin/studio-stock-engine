@@ -303,6 +303,17 @@ def capture_www_session_interactive(min_wait_sec: int = 60, max_wait_sec: int = 
 
 
 # [PENANDA FUNGSI: G01_03_PENUAIAN_IMEJ_RUJUKAN]
+def _upgrade_shutterstock_preview_url(url: str) -> List[str]:
+    """Cuba naik taraf URL thumbnail kecil kepada varian resolusi lebih tinggi dahulu."""
+    candidates: List[str] = []
+    if re.search(r"-(?:150|260|300)nw-", url):
+        candidates.append(re.sub(r"-(?:150|260|300)nw-", "-600w-", url))
+        candidates.append(re.sub(r"-(?:150|260|300)nw-", "-260nw-", url))
+    candidates.append(url)
+    seen = set()
+    return [u for u in candidates if u and not (u in seen or seen.add(u))]
+
+
 def _download_preview_image(url: str, dest_path: Path, user_agent: str = "") -> bool:
     headers = {
         "User-Agent": user_agent or (
@@ -311,23 +322,26 @@ def _download_preview_image(url: str, dest_path: Path, user_agent: str = "") -> 
         ),
         "Referer": "https://www.shutterstock.com/",
     }
-    try:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = resp.read()
-        if len(data) < 4096:
-            return False
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(data)
-        return True
-    except Exception:
-        return False
+    for cand_url in _upgrade_shutterstock_preview_url(url):
+        try:
+            req = urllib.request.Request(cand_url, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = resp.read()
+            if len(data) < 8192:
+                continue
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_bytes(data)
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def harvest_reference_images(
     *,
     keyword: Optional[str] = None,
     limit: int = 5,
+    buffer_multiplier: int = 2,
     headless: Optional[bool] = None,
     save_json_path: Path = DEFAULT_G01_JSON,
 ) -> Dict[str, Any]:
@@ -403,8 +417,9 @@ def harvest_reference_images(
             )
 
             log_g01(f"Dikesan {len(raw_items)} calon imej pada halaman carian.")
+            target_limit = max(1, int(limit)) * max(1, int(buffer_multiplier))
             for item in raw_items:
-                if len(harvested) >= max(1, int(limit)):
+                if len(harvested) >= target_limit:
                     break
                 img_url = str(item.get("img_url") or "").strip()
                 item_url = str(item.get("item_url") or search_url).strip()
@@ -426,6 +441,7 @@ def harvest_reference_images(
                 )
                 harvested.append({
                     "source_id": source_id,
+                    "source_origin": "shutterstock",
                     "keyword": chosen_kw,
                     "source_url": item_url,
                     "preview_image_url": img_url,

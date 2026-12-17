@@ -194,8 +194,8 @@ MAX_UPSCALE_CONCURRENT = 2
 MAX_ONNX_CONCURRENT = 2
 MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT + MAX_ONNX_CONCURRENT
 
-DEFAULT_N_CTX = 16384
-DEFAULT_MAX_TOKENS = 12288
+DEFAULT_N_CTX = 8192
+DEFAULT_MAX_TOKENS = 6500
 CONTAINER_RAM_CAP_GB = 98.0
 SAFE_MIN_FREE_RAM_GB = 10.0
 SOFT_RAM_UNLOAD_GB = CONTAINER_RAM_CAP_GB - SAFE_MIN_FREE_RAM_GB
@@ -416,27 +416,56 @@ class ModelWorkerSlot:
         if kind == "VLM":
             chat_handler = _build_vlm_chat_handler(str(mmproj_path))
             self.chat_handler = chat_handler
-            self.model = Llama(
-                model_path=str(llm_path),
-                chat_handler=chat_handler,
-                n_ctx=n_ctx,
-                n_threads=threads,
-                n_threads_batch=threads,
-                n_batch=512,
-                use_mmap=True,
-                verbose=False,
-            )
+            try:
+                self.model = Llama(
+                    model_path=str(llm_path),
+                    chat_handler=chat_handler,
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    type_k=8,
+                    type_v=8,
+                    flash_attn=True,
+                    use_mmap=True,
+                    verbose=False,
+                )
+            except TypeError:
+                self.model = Llama(
+                    model_path=str(llm_path),
+                    chat_handler=chat_handler,
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    use_mmap=True,
+                    verbose=False,
+                )
         else:
             self.chat_handler = None
-            self.model = Llama(
-                model_path=str(llm_path),
-                n_ctx=n_ctx,
-                n_threads=threads,
-                n_threads_batch=threads,
-                n_batch=512,
-                use_mmap=True,
-                verbose=False,
-            )
+            try:
+                self.model = Llama(
+                    model_path=str(llm_path),
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    type_k=8,
+                    type_v=8,
+                    flash_attn=True,
+                    use_mmap=True,
+                    verbose=False,
+                )
+            except TypeError:
+                self.model = Llama(
+                    model_path=str(llm_path),
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    use_mmap=True,
+                    verbose=False,
+                )
 
     def close(self) -> None:
         try:
@@ -492,7 +521,7 @@ class ConcurrentModelPoolManager:
         if norm in ("FLUX", "UPSCALE"):
             heavy_active = max(1, self._active_by_kind["FLUX"] + self._active_by_kind["UPSCALE"])
             return max(4, min(16, total_vcpus // heavy_active))
-        return max(2, min(4, total_vcpus // max(1, concurrent_count)))
+        return max(2, min(16, total_vcpus // max(1, concurrent_count)))
 
     def ensure_safe_ram_before_load(
         self,

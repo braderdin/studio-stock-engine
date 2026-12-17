@@ -48,8 +48,8 @@ FIX_MANIFEST: List[Dict[str, Any]] = [
         "code": "F15_OBJECT_REMOVE",
         "target_file": "flux2-klein-4B_object-remove-lora.safetensors",
         "sources": [
+            ("fal/flux-2-klein-4B-object-remove-lora", "kDEkt5q7tDLKOpQJIVMPx_pytorch_lora_weights_comfy_converted.safetensors"),
             ("fal/flux-2-klein-4B-object-remove-lora", "flux-object-remove-lora.safetensors"),
-            ("xocialize/object-remove-FLUX.2-klein-4B-lora", "flux-object-remove-lora.safetensors"),
         ],
     },
     {
@@ -174,6 +174,7 @@ def run_fix(
     space_id: str = DEFAULT_SPACE_ID,
     dry_run: bool = False,
     restart_space: bool = False,
+    only_codes: List[str] | None = None,
 ) -> None:
     t0 = time.perf_counter()
     token = resolve_hf_token()
@@ -181,10 +182,16 @@ def run_fix(
         raise RuntimeError("SSE_HF_TOKEN tidak ditemui dalam environment / GitHub Secrets atau .env.local.")
 
     api = HfApi(token=token)
-    _log(f"Mula semakan & pembaikan {len(FIX_MANIFEST)} LoRA fal -> '{target_repo}' (dry_run={dry_run})")
+    manifest = FIX_MANIFEST
+    if only_codes:
+        wanted = {c.strip().upper() for c in only_codes if c.strip()}
+        manifest = [m for m in FIX_MANIFEST if m["code"].upper() in wanted]
+        if not manifest:
+            raise ValueError(f"Tiada kod sepadan untuk --only: {sorted(wanted)}")
+    _log(f"Mula semakan & pembaikan {len(manifest)} LoRA fal -> '{target_repo}' (dry_run={dry_run})")
 
     if dry_run:
-        for item in FIX_MANIFEST:
+        for item in manifest:
             for s_repo, s_file in item["sources"]:
                 try:
                     info = api.get_paths_info(repo_id=s_repo, paths=[s_file], repo_type="model", token=token)
@@ -203,7 +210,7 @@ def run_fix(
     skipped: List[str] = []
 
     try:
-        for idx, item in enumerate(FIX_MANIFEST, start=1):
+        for idx, item in enumerate(manifest, start=1):
             code = item["code"]
             dst_name = item["target_file"]
             item_dir = work_root / f"item_{idx:02d}"
@@ -291,11 +298,14 @@ if __name__ == "__main__":
     parser.add_argument("--space-id", type=str, default=DEFAULT_SPACE_ID)
     parser.add_argument("--dry-run", action="store_true", help="Semak kewujudan & saiz fail sumber sahaja.")
     parser.add_argument("--restart-space", action="store_true", help="Restart HF Space selepas muat naik.")
+    parser.add_argument("--only", type=str, default="", help="Kod modul dipisahkan koma, cth: F15_OBJECT_REMOVE")
     args = parser.parse_args()
 
+    only_list = [x.strip() for x in args.only.split(",") if x.strip()] if args.only else None
     run_fix(
         target_repo=args.target_repo,
         space_id=args.space_id,
         dry_run=args.dry_run,
         restart_space=args.restart_space,
+        only_codes=only_list,
     )

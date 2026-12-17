@@ -1,0 +1,179 @@
+name: "G07 - Live Creative Production (5x Daily MYT)"
+
+on:
+  schedule:
+    # Waktu Malaysia (MYT = UTC+8) pada minit ke-15:
+    # 01:15 AM MYT -> 17:15 UTC
+    - cron: "15 17 * * *"
+    # 04:15 AM MYT -> 20:15 UTC
+    - cron: "15 20 * * *"
+    # 07:15 AM MYT -> 23:15 UTC
+    - cron: "15 23 * * *"
+    # 10:15 AM MYT -> 02:15 UTC
+    - cron: "15 2 * * *"
+    # 01:15 PM MYT -> 05:15 UTC
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Bilangan gambar per run (lalai: 10)"
+        required: false
+        default: "10"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+          - "10"
+      steps:
+        description: "Bilangan langkah difusi FLUX.2 (lalai: 4)"
+        required: false
+        default: "4"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: g07-live-creative-prod
+  cancel-in-progress: false
+
+jobs:
+  g07-creative-production:
+    name: "G07 Production (Shutterstock -> VLM 512 -> LLM Think -> FLUX/4x -> Telegram)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: "1. Nyahsekat DNS Runner (Cloudflare 1.1.1.1 & Google 8.8.8.8)"
+        run: |
+          sudo sed -i '1inameserver 1.1.1.1\nnameserver 8.8.8.8' /etc/resolv.conf
+          head -n 4 /etc/resolv.conf
+
+      - name: "2. Checkout Repositori"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "3. Sediakan Persekitaran Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "4. Pulihkan / Simpan Cache Pip"
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-qwen35-prod-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-qwen35-prod-
+
+      - name: "5. Pasang Kebergantungan Python"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: "6. Cache Camoucat Browser & GeoIP Binaries"
+        id: cache-camoucat
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/camoucat
+            ~/.cache/camoufox
+          key: camoucat-browser-v159-linux
+
+      - name: "7. Muat Turun Binari Camoufox (Jika Belum Di-Cache)"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -m playwright install-deps firefox
+          if [ "${{ steps.cache-camoucat.outputs.cache-hit }}" != "true" ] && [ -z "$(find ~/.cache/camoucat ~/.cache/camoufox -maxdepth 3 -type f 2>/dev/null | head -n 1)" ]; then
+            echo "Cache Camoucat kosong; memuat turun binari..."
+            camoufox fetch
+          else
+            echo "Cache Camoucat sudah tersedia; langkau panggilan GitHub API camoufox fetch."
+          fi
+
+      - name: "8. Jalankan Enjin Induk G07"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
+          VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
+          TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
+          INPUT_LIMIT: ${{ github.event.inputs.limit || '10' }}
+          INPUT_STEPS: ${{ github.event.inputs.steps || '4' }}
+        run: |
+          mkdir -p temp temp/g01_sources temp/g04_renders
+          python3 live_engine_creative/G07_live_creative_master_engine.py \
+            --limit "${INPUT_LIMIT}" \
+            --steps "${INPUT_STEPS}"
+
+      - name: "9. Auto-Commit Selamat Pangkalan Data G_creative (.db & manifest .json)"
+        if: always()
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 -c '
+          import glob, os, sqlite3
+          for db_file in glob.glob("data*/**/*.db", recursive=True):
+              if "creative" not in db_file.lower() and "g0" not in db_file.lower():
+                  continue
+              try:
+                  conn = sqlite3.connect(db_file)
+                  conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                  conn.close()
+              except Exception:
+                  pass
+              for ext in ("-wal", "-shm"):
+                  j = db_file + ext
+                  if os.path.exists(j):
+                      os.remove(j)
+          '
+
+          git add -f data*/*creative*/*.db data*/*creative*/*.json 2>/dev/null || true
+
+          if ! git diff --cached --quiet; then
+            git commit -m "cron(g07): sync creative archive database & manifest [skip ci]"
+          else
+            echo "Tiada perubahan rekod baharu untuk di-commit."
+            exit 0
+          fi
+
+          git checkout -- . 2>/dev/null || true
+
+          for i in 1 2 3; do
+            git fetch origin main
+            if git rebase origin/main; then
+              if git push origin main; then
+                echo "Berjaya rebase & sync pangkalan data G07 ke GitHub!"
+                exit 0
+              fi
+            else
+              git rebase --abort 2>/dev/null || true
+              if git merge -X ours --no-edit origin/main; then
+                if git push origin main; then
+                  echo "Berjaya merge & push pangkalan data G07 ke GitHub!"
+                  exit 0
+                fi
+              fi
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: "10. Muat Naik Laporan & Output JSON Larian G07 (Artifact)"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g07-live-creative-report
+          path: |
+            temp/g01_harvested_sources.json
+            temp/g02_vlm_translated.json
+            temp/g03_restyled_prompts.json
+            temp/g04_rendered_assets.json
+          retention-days: 7
+          if-no-files-found: ignore

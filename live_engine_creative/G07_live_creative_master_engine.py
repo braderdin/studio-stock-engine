@@ -144,7 +144,12 @@ def run_live_creative_pipeline(
         total_src = len(src_items)
         log_g07(f"G01 selesai: {total_src} imej rujukan sedia diproses.")
 
+        _g07_ok_count = 0
+        _g07_target_limit = max(1, int(limit))
         for idx, src in enumerate(src_items, start=1):
+            if _g07_ok_count >= _g07_target_limit:
+                log_g07(f"Had limit={_g07_target_limit} tercapai; calon simpanan dilangkau.")
+                break
             source_id = str(src.get("source_id") or f"gsrc_{idx}")
             log_g07(f"--- Memproses aset [{idx}/{total_src}] ({source_id}) ---")
 
@@ -299,6 +304,7 @@ def run_live_creative_pipeline(
                 f"ARKIB SELESAI [{asset_id}] | {g05_res.get('file_size_mb')} MB | "
                 f"profil={g05_res.get('metadata_profile_id')}"
             )
+            _g07_ok_count += 1
 
         status = "SUCCESS" if completed_assets and failed_count == 0 else (
             "PARTIAL_SUCCESS" if completed_assets else "FAILED"

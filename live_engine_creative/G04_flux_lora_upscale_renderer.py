@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import sys
 import time
@@ -253,17 +254,24 @@ def render_and_upscale_item(
     t_all = time.perf_counter()
     log_g04(f"[{asset_id}] Menjana base FLUX ({ratio} | loras={lora_label})...")
     flux = get_mini_flux_base_engine()
-    gen_res = flux.generate_image(
-        prompt=prompt_en,
-        negative_prompt=neg_prompt,
-        output_path=base_png,
-        aspect_ratio=ratio,
-        steps=steps,
-        cfg_scale=cfg_scale,
-        loras=lora_payload if lora_payload else None,
-        output_format="PNG",
-        task_tag=f"G04_FLUX_{asset_id}",
-    )
+    _r_cfg = FLUX_COMPACT_RATIOS[ratio]
+    _flux_kwargs: Dict[str, Any] = {
+        "prompt": prompt_en,
+        "negative_prompt": neg_prompt,
+        "output_path": base_png,
+        "aspect_ratio": ratio,
+        "steps": steps,
+        "cfg_scale": cfg_scale,
+        "loras": lora_payload if lora_payload else None,
+        "output_format": "PNG",
+        "task_tag": f"G04_FLUX_{asset_id}",
+    }
+    _sig_params = inspect.signature(flux.generate_image).parameters
+    if "width" in _sig_params and "height" in _sig_params:
+        _flux_kwargs["width"] = int(_r_cfg["flux_w"])
+        _flux_kwargs["height"] = int(_r_cfg["flux_h"])
+        log_g04(f"[{asset_id}] Guna base kompak FLUX: {_r_cfg['flux_w']}x{_r_cfg['flux_h']} ({ratio})")
+    gen_res = flux.generate_image(**_flux_kwargs)
     if not gen_res.get("ok"):
         return {
             "ok": False,

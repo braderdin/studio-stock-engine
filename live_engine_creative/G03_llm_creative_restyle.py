@@ -290,6 +290,20 @@ def restyle_from_vlm_item(
             if len(clean_loras) >= max_loras:
                 break
 
+    # Sekat pixelart LoRA untuk latar grid/abstrak/korporat/minimalis tanpa konteks kartun/pixel
+    if "pixelart" in clean_loras:
+        _ctx_chk = f"{keyword} {data.get('title_en', '')} {data.get('final_prompt_en', '')}".lower()
+        _is_clean_bg = bool(re.search(
+            r"\b(grid|minimalist|corporate|presentation|dashboard|chart|geometric|abstract|gradient|backdrop|background|marble|linen|parchment|terrazzo)\b",
+            _ctx_chk,
+        ))
+        _wants_pixel_or_char = bool(re.search(
+            r"\b(pixel|8-?bit|arcade|sprite|kawaii|cute|chibi|cartoon|anime|comic|mascot|character)\b",
+            _ctx_chk,
+        ))
+        if _is_clean_bg and not _wants_pixel_or_char:
+            clean_loras = [lr for lr in clean_loras if lr != "pixelart"]
+
     raw_upscaler = str(data.get("recommended_upscaler") or "").strip().lower()
     if raw_upscaler not in ALLOWED_UPSCALERS:
         raw_upscaler = "anime"

@@ -209,7 +209,7 @@ ESTIMATED_RAM_GB: Dict[str, float] = {
     "ONNX": 1.5,
 }
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", flags=re.IGNORECASE)
 
 
 # ==============================================================================
@@ -466,7 +466,7 @@ class ConcurrentModelPoolManager:
         self.max_flux_concurrent = max_flux_concurrent
         self.max_upscale_concurrent = max_upscale_concurrent
         self.max_llm_vlm_workers = max_llm_concurrent + max_vlm_concurrent
-        self.max_concurrent = self.max_llm_vlm_workers + max_flux_concurrent + max_upscale_concurrent
+        self.max_concurrent = self.max_llm_vlm_workers + max_flux_concurrent + max_upscale_concurrent + MAX_ONNX_CONCURRENT
 
         self._sems: Dict[str, threading.BoundedSemaphore] = {
             "LLM": threading.BoundedSemaphore(max_llm_concurrent),
@@ -817,6 +817,8 @@ def run_llm_inference(payload_json: str) -> Dict[str, Any]:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
+        if hasattr(worker.model, "reset"):
+            worker.model.reset()
         t_inf = time.perf_counter()
         if enable_thinking is not None:
             try:
@@ -901,6 +903,8 @@ def run_vlm_inference(payload_json: str) -> Dict[str, Any]:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
+        if hasattr(worker.model, "reset"):
+            worker.model.reset()
         t_inf = time.perf_counter()
         if enable_thinking is not None:
             try:

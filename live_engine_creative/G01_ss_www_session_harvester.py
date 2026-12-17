@@ -391,21 +391,37 @@ def harvest_reference_images(
 
         try:
             page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
-            _human_delay(2.5, 4.2)
+            _human_delay(3.5, 5.5)
+
+            try:
+                page.wait_for_selector(
+                    'img[src*="shutterstock.com/image-"], img[data-src*="shutterstock.com/image-"], img[srcset*="shutterstock.com/image-"]',
+                    timeout=15000,
+                )
+            except Exception:
+                pass
 
             # Tatal sedikit supaya imej lazy-load dimuatkan
-            for _ in range(3):
-                page.mouse.wheel(0, 700)
-                _human_delay(0.8, 1.5)
+            for _ in range(4):
+                page.mouse.wheel(0, 800)
+                _human_delay(1.0, 1.8)
 
             raw_items: List[Dict[str, str]] = page.evaluate(
                 """() => {
                     const out = [];
                     const seen = new Set();
-                    const imgs = Array.from(document.querySelectorAll('img[src*="shutterstock.com/image-"]'));
+                    const imgs = Array.from(document.querySelectorAll('img'));
                     for (const img of imgs) {
-                        const src = (img.getAttribute('src') || '').trim();
-                        if (!src || seen.has(src)) continue;
+                        const srcset = (img.getAttribute('srcset') || '').trim();
+                        const srcsetFirst = srcset ? srcset.split(',')[0].trim().split(' ')[0].trim() : '';
+                        const src = (
+                            img.currentSrc ||
+                            img.getAttribute('src') ||
+                            img.getAttribute('data-src') ||
+                            srcsetFirst ||
+                            ''
+                        ).trim();
+                        if (!src || !src.includes('shutterstock.com/image-') || seen.has(src)) continue;
                         seen.add(src);
                         const alt = (img.getAttribute('alt') || '').trim();
                         const linkEl = img.closest('a');
@@ -417,6 +433,21 @@ def harvest_reference_images(
             )
 
             log_g01(f"Dikesan {len(raw_items)} calon imej pada halaman carian.")
+            if not raw_items:
+                try:
+                    cur_url = page.url
+                    cur_title = page.title()
+                    total_imgs = page.evaluate("() => document.querySelectorAll('img').length")
+                    body_snip = page.evaluate("() => (document.body?.innerText || '').slice(0, 300)")
+                    log_g01(f"DEBUG URL={cur_url} | TITLE={cur_title!r} | total_<img>={total_imgs}")
+                    log_g01(f"DEBUG BODY_SNIP={body_snip!r}")
+                    dbg_png = PROJECT_ROOT / "temp" / "g01_debug_empty.png"
+                    dbg_html = PROJECT_ROOT / "temp" / "g01_debug_empty.html"
+                    page.screenshot(path=str(dbg_png), full_page=False)
+                    dbg_html.write_text(page.content()[:200000], encoding="utf-8")
+                    log_g01(f"DEBUG disimpan: {dbg_png.name} & {dbg_html.name}")
+                except Exception as dbg_exc:
+                    log_g01(f"DEBUG gagal disimpan: {dbg_exc}")
             target_limit = max(1, int(limit)) * max(1, int(buffer_multiplier))
             for item in raw_items:
                 if len(harvested) >= target_limit:

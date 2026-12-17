@@ -175,5 +175,7 @@ jobs:
             temp/g02_vlm_translated.json
             temp/g03_restyled_prompts.json
             temp/g04_rendered_assets.json
+            temp/g01_debug_empty.png
+            temp/g01_debug_empty.html
           retention-days: 7
           if-no-files-found: ignore

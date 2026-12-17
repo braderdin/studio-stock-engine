@@ -484,12 +484,15 @@ def harvest_reference_images(
                     "harvested_at_utc": datetime.now(timezone.utc).isoformat(),
                 })
 
-            # Kemas kini kuki terkini (sliding session)
-            refreshed = context.storage_state()
-            refreshed["captured_at_utc"] = datetime.now(timezone.utc).isoformat()
-            refreshed["user_agent"] = ua_saved
-            refreshed["site"] = "https://www.shutterstock.com/"
-            save_www_session_to_redis(refreshed)
+            # Kemas kini kuki terkini (sliding session) HANYA jika berjaya tuai >= 1 imej
+            if harvested:
+                refreshed = context.storage_state()
+                refreshed["captured_at_utc"] = datetime.now(timezone.utc).isoformat()
+                refreshed["user_agent"] = ua_saved
+                refreshed["site"] = "https://www.shutterstock.com/"
+                save_www_session_to_redis(refreshed)
+            else:
+                log_g01("Langkau kemas kini sesi Redis (0 imej dituai — elak timpa kuki bersih).")
 
         finally:
             try:

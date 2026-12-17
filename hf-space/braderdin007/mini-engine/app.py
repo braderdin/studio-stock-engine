@@ -191,7 +191,8 @@ MAX_LLM_CONCURRENT = 15
 MAX_VLM_CONCURRENT = 15
 MAX_FLUX_CONCURRENT = 2
 MAX_UPSCALE_CONCURRENT = 2
-MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT
+MAX_ONNX_CONCURRENT = 2
+MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT + MAX_ONNX_CONCURRENT
 
 DEFAULT_N_CTX = 16384
 DEFAULT_MAX_TOKENS = 12288
@@ -205,6 +206,7 @@ ESTIMATED_RAM_GB: Dict[str, float] = {
     "VLM": 2.8,
     "FLUX": 14.5,
     "UPSCALE": 24.0,
+    "ONNX": 1.5,
 }
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
@@ -695,6 +697,8 @@ class ConcurrentModelPoolManager:
                     evicted = self._evict_idle_workers_locked()
                     if evicted > 0:
                         print(f"[WATCHDOG] Melahu >{IDLE_UNLOAD_SECONDS}s — {evicted} worker dinyahmuat dari RAM.", flush=True)
+        if "_unload_idle_onnx_sessions" in globals():
+            _unload_idle_onnx_sessions(force=False)
 
     def snapshot_locked(self) -> Dict[str, Any]:
         ram = get_container_ram_stats()
@@ -723,6 +727,8 @@ class ConcurrentModelPoolManager:
             "workers_in_ram_total": len(self._workers),
             "llm_workers_in_ram": llm_loaded,
             "vlm_workers_in_ram": vlm_loaded,
+            "max_onnx_concurrent": MAX_ONNX_CONCURRENT,
+            "onnx_sessions_in_ram": len(globals().get("_ONNX_SESSIONS", {})),
             "flux_upscale_idle_ram_gb": 0.0,
             "total_ram_unloads": self._total_unloads,
             "disk_cache_retained": True,
@@ -1235,6 +1241,460 @@ def run_flux_and_upscale(payload_json: str) -> Dict[str, Any]:
     }
 
 
+
+# ==============================================================================
+# 5. PENGURUS ONNX LAZY-LOAD + AUTO-UNLOAD (RMBG-2.0 / BiRefNet / DWPose / Depth)
+# ==============================================================================
+_ONNX_LOCK = threading.Lock()
+_ONNX_SEM = threading.BoundedSemaphore(MAX_ONNX_CONCURRENT)
+_ONNX_SESSIONS: Dict[str, Any] = {}
+_ONNX_LAST_USED: Dict[str, float] = {}
+_ONNX_ACTIVE_COUNT = 0
+ONNX_INTRA_THREADS = 4
+
+
+def _get_onnx_session(cache_key: str, model_path: Path) -> Any:
+    import onnxruntime as ort
+
+    if not model_path.exists():
+        _ensure_sd_assets_ready()
+    if not model_path.exists():
+        raise FileNotFoundError(f"Fail ONNX tidak ditemui: {model_path}")
+
+    with _ONNX_LOCK:
+        sess = _ONNX_SESSIONS.get(cache_key)
+        if sess is not None:
+            _ONNX_LAST_USED[cache_key] = time.time()
+            return sess
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = ONNX_INTRA_THREADS
+        opts.inter_op_num_threads = 1
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        sess = ort.InferenceSession(
+            str(model_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+        _ONNX_SESSIONS[cache_key] = sess
+        _ONNX_LAST_USED[cache_key] = time.time()
+        return sess
+
+
+def _unload_idle_onnx_sessions(force: bool = False) -> int:
+    now = time.time()
+    removed = 0
+    with _ONNX_LOCK:
+        if _ONNX_ACTIVE_COUNT > 0 and not force:
+            return 0
+        for key in list(_ONNX_SESSIONS.keys()):
+            last_ts = _ONNX_LAST_USED.get(key, 0.0)
+            if force or (now - last_ts) >= IDLE_UNLOAD_SECONDS:
+                obj = _ONNX_SESSIONS.pop(key, None)
+                _ONNX_LAST_USED.pop(key, None)
+                try:
+                    del obj
+                except Exception:
+                    pass
+                removed += 1
+    if removed > 0:
+        _force_linux_malloc_trim()
+        print(f"[ONNX UNLOAD] {removed} sesi ONNX dinyahmuat dari RAM.", flush=True)
+    return removed
+
+
+def _b64_to_pil_rgb(image_raw: str) -> Image.Image:
+    val = (image_raw or "").strip()
+    if not val:
+        raise ValueError("Data `image_b64` kosong.")
+    if val.startswith("data:image/") and "," in val[:80]:
+        val = val.split(",", 1)[1]
+    raw_bytes = base64.b64decode(val)
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        return im.convert("RGB").copy()
+
+
+def _pil_to_b64(img: Image.Image, out_format: str = "PNG", jpeg_quality: int = 95) -> Tuple[str, str]:
+    fmt = "JPEG" if str(out_format).upper() in ("JPG", "JPEG") else "PNG"
+    buf = io.BytesIO()
+    if fmt == "JPEG":
+        img.convert("RGB").save(buf, format="JPEG", quality=jpeg_quality, subsampling=0)
+    else:
+        img.save(buf, format="PNG")
+    w, h = img.size
+    return base64.b64encode(buf.getvalue()).decode("ascii"), f"{w}x{h}"
+
+
+def _run_matte_bg_removal(
+    payload_json: str,
+    *,
+    cache_key: str,
+    model_filename: str,
+    mode_label: str,
+    input_size: int = 1024,
+) -> Dict[str, Any]:
+    global _ONNX_ACTIVE_COUNT
+    import numpy as np
+
+    t_wait = time.perf_counter()
+    _ONNX_SEM.acquire()
+    with _ONNX_LOCK:
+        _ONNX_ACTIVE_COUNT += 1
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        img_b64 = str(req.get("image_b64") or req.get("image") or "").strip()
+        bg_mode = str(req.get("background_mode") or "transparent").strip().lower()
+        out_format = str(req.get("output_format") or ("PNG" if bg_mode == "transparent" else "PNG")).upper()
+
+        pil_rgb = _b64_to_pil_rgb(img_b64)
+        orig_w, orig_h = pil_rgb.size
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        t_inf = time.perf_counter()
+        sess = _get_onnx_session(cache_key, DISK_CACHE_DIR / model_filename)
+        in_name = sess.get_inputs()[0].name
+
+        resized = pil_rgb.resize((input_size, input_size), Image.Resampling.BILINEAR)
+        arr = np.asarray(resized, dtype=np.float32) / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        arr = (arr - mean) / std
+        inp = np.transpose(arr, (2, 0, 1))[None, ...]
+
+        preds = sess.run(None, {in_name: inp})
+        raw_mask = np.squeeze(preds[-1]).astype(np.float32)
+        if raw_mask.min() < 0.0 or raw_mask.max() > 1.0:
+            raw_mask = 1.0 / (1.0 + np.exp(-np.clip(raw_mask, -50.0, 50.0)))
+        denom = float(raw_mask.max() - raw_mask.min())
+        if denom > 1e-6:
+            raw_mask = (raw_mask - float(raw_mask.min())) / denom
+        mask_u8 = np.clip(raw_mask * 255.0, 0, 255).astype(np.uint8)
+        alpha_img = Image.fromarray(mask_u8, mode="L").resize((orig_w, orig_h), Image.Resampling.BILINEAR)
+
+        if bg_mode == "white":
+            bg = Image.new("RGB", (orig_w, orig_h), (255, 255, 255))
+            bg.paste(pil_rgb, mask=alpha_img)
+            out_img = bg
+        else:
+            out_img = pil_rgb.convert("RGBA")
+            out_img.putalpha(alpha_img)
+
+        b64_out, actual_dims = _pil_to_b64(out_img, out_format=out_format)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        return {
+            "ok": True,
+            "mode": mode_label,
+            "model": model_filename,
+            "background_mode": bg_mode,
+            "dimensions": actual_dims,
+            "output_format": out_format,
+            "image_b64": b64_out,
+            "metrics": {
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "intra_op_threads": ONNX_INTRA_THREADS,
+                "pool_snapshot": POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": mode_label, "error": str(exc)}
+    finally:
+        with _ONNX_LOCK:
+            _ONNX_ACTIVE_COUNT = max(0, _ONNX_ACTIVE_COUNT - 1)
+            _ONNX_LAST_USED[cache_key] = time.time()
+        _ONNX_SEM.release()
+
+
+def run_rmbg2_remove(payload_json: str) -> Dict[str, Any]:
+    """Buang latar belakang pantas menggunakan RMBG-2.0-ONNX-model_int8.onnx (CPU ONNX)."""
+    return _run_matte_bg_removal(
+        payload_json,
+        cache_key="rmbg2_int8",
+        model_filename="RMBG-2.0-ONNX-model_int8.onnx",
+        mode_label="RMBG2",
+        input_size=1024,
+    )
+
+
+def run_birefnet_cutout(payload_json: str) -> Dict[str, Any]:
+    """Pemotong subjek berketepatan tinggi menggunakan BiRefNet-ONNX-model.onnx (CPU ONNX)."""
+    return _run_matte_bg_removal(
+        payload_json,
+        cache_key="birefnet_fp32",
+        model_filename="BiRefNet-ONNX-model.onnx",
+        mode_label="BIREFNET",
+        input_size=1024,
+    )
+
+
+def run_depth_extract(payload_json: str) -> Dict[str, Any]:
+    """Penghasilan peta kedalaman menggunakan depth-anything-v2-base-ONNX (CPU ONNX)."""
+    global _ONNX_ACTIVE_COUNT
+    import cv2
+    import numpy as np
+
+    t_wait = time.perf_counter()
+    _ONNX_SEM.acquire()
+    with _ONNX_LOCK:
+        _ONNX_ACTIVE_COUNT += 1
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        img_b64 = str(req.get("image_b64") or req.get("image") or "").strip()
+        colormap = str(req.get("colormap") or "gray").strip().lower()
+        out_format = str(req.get("output_format") or "PNG").upper()
+
+        pil_rgb = _b64_to_pil_rgb(img_b64)
+        orig_w, orig_h = pil_rgb.size
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        # Pastikan symlink model.onnx_data wujud dalam subfolder depth_v2
+        depth_dir = DISK_CACHE_DIR / "depth_v2"
+        depth_graph = depth_dir / "model.onnx"
+        if not depth_graph.exists():
+            src_g = DISK_CACHE_DIR / "depth-anything-v2-base-ONNX-model.onnx"
+            src_d = DISK_CACHE_DIR / "depth-anything-v2-base-ONNX-model.onnx_data"
+            if src_g.exists() and src_d.exists():
+                depth_dir.mkdir(parents=True, exist_ok=True)
+                for link_name, target_f in (("model.onnx", src_g), ("model.onnx_data", src_d)):
+                    lp = depth_dir / link_name
+                    if lp.exists() or lp.is_symlink():
+                        lp.unlink(missing_ok=True)
+                    lp.symlink_to(target_f)
+
+        t_inf = time.perf_counter()
+        sess = _get_onnx_session("depth_v2_base", depth_graph)
+        in_name = sess.get_inputs()[0].name
+
+        # Dimensi input mesti gandaan 14 bagi Depth Anything V2 (518x518 ialah piawai)
+        inp_size = 518
+        arr = np.asarray(pil_rgb.resize((inp_size, inp_size), Image.Resampling.BICUBIC), dtype=np.float32) / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        arr = (arr - mean) / std
+        inp = np.transpose(arr, (2, 0, 1))[None, ...]
+
+        pred = np.squeeze(sess.run(None, {in_name: inp})[0]).astype(np.float32)
+        denom = float(pred.max() - pred.min())
+        norm = (pred - float(pred.min())) / denom if denom > 1e-6 else np.zeros_like(pred)
+        depth_u8 = np.clip(norm * 255.0, 0, 255).astype(np.uint8)
+        depth_resized = cv2.resize(depth_u8, (orig_w, orig_h), interpolation=cv2.INTER_CUBIC)
+
+        if colormap in ("inferno", "magma", "turbo", "viridis"):
+            cmap_id = {
+                "inferno": cv2.COLORMAP_INFERNO,
+                "magma": cv2.COLORMAP_MAGMA,
+                "turbo": cv2.COLORMAP_TURBO,
+                "viridis": cv2.COLORMAP_VIRIDIS,
+            }[colormap]
+            colored_bgr = cv2.applyColorMap(depth_resized, cmap_id)
+            out_img = Image.fromarray(cv2.cvtColor(colored_bgr, cv2.COLOR_BGR2RGB))
+        else:
+            out_img = Image.fromarray(depth_resized, mode="L").convert("RGB")
+
+        b64_out, actual_dims = _pil_to_b64(out_img, out_format=out_format)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        return {
+            "ok": True,
+            "mode": "DEPTH_ANYTHING_V2",
+            "model": "depth-anything-v2-base-ONNX-model.onnx",
+            "colormap": colormap,
+            "dimensions": actual_dims,
+            "output_format": out_format,
+            "image_b64": b64_out,
+            "metrics": {
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "intra_op_threads": ONNX_INTRA_THREADS,
+                "pool_snapshot": POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "DEPTH_ANYTHING_V2", "error": str(exc)}
+    finally:
+        with _ONNX_LOCK:
+            _ONNX_ACTIVE_COUNT = max(0, _ONNX_ACTIVE_COUNT - 1)
+            _ONNX_LAST_USED["depth_v2_base"] = time.time()
+        _ONNX_SEM.release()
+
+
+def _dwpose_draw_skeleton(canvas_bgr: Any, keypoints: Any, scores: Any, thr: float = 0.3) -> Any:
+    import cv2
+
+    limb_pairs = [
+        (0, 1), (1, 2), (2, 3), (3, 4),
+        (1, 5), (5, 6), (6, 7),
+        (1, 8), (8, 9), (9, 10),
+        (1, 11), (11, 12), (12, 13),
+        (0, 14), (14, 16), (0, 15), (15, 17),
+    ]
+    colors = [
+        (255, 0, 0), (255, 85, 0), (255, 170, 0), (255, 255, 0),
+        (170, 255, 0), (85, 255, 0), (0, 255, 0), (0, 255, 85),
+        (0, 255, 170), (0, 255, 255), (0, 170, 255), (0, 85, 255),
+        (0, 0, 255), (85, 0, 255), (170, 0, 255), (255, 0, 255),
+        (255, 0, 170),
+    ]
+    for idx, (a, b) in enumerate(limb_pairs):
+        if a < len(keypoints) and b < len(keypoints) and scores[a] > thr and scores[b] > thr:
+            p1 = (int(keypoints[a][0]), int(keypoints[a][1]))
+            p2 = (int(keypoints[b][0]), int(keypoints[b][1]))
+            cv2.line(canvas_bgr, p1, p2, colors[idx % len(colors)], 3, cv2.LINE_AA)
+    for k_idx, (pt, sc) in enumerate(zip(keypoints, scores)):
+        if k_idx < 18 and sc > thr:
+            cv2.circle(canvas_bgr, (int(pt[0]), int(pt[1])), 4, (255, 255, 255), -1, cv2.LINE_AA)
+    return canvas_bgr
+
+
+def run_dwpose_extract(payload_json: str) -> Dict[str, Any]:
+    """Pengekstrak rangka pose menggunakan DWPose-yolox_l.onnx + DWPose-dw-ll_ucoco_384.onnx."""
+    global _ONNX_ACTIVE_COUNT
+    import cv2
+    import numpy as np
+
+    t_wait = time.perf_counter()
+    _ONNX_SEM.acquire()
+    with _ONNX_LOCK:
+        _ONNX_ACTIVE_COUNT += 1
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        img_b64 = str(req.get("image_b64") or req.get("image") or "").strip()
+        score_thr = float(req.get("score_threshold", 0.3))
+        out_format = str(req.get("output_format") or "PNG").upper()
+
+        pil_rgb = _b64_to_pil_rgb(img_b64)
+        orig_w, orig_h = pil_rgb.size
+        img_bgr = cv2.cvtColor(np.asarray(pil_rgb), cv2.COLOR_RGB2BGR)
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        t_inf = time.perf_counter()
+        det_sess = _get_onnx_session("dwpose_yolox", DISK_CACHE_DIR / "DWPose-yolox_l.onnx")
+        pose_sess = _get_onnx_session("dwpose_rtmpose", DISK_CACHE_DIR / "DWPose-dw-ll_ucoco_384.onnx")
+
+        # 1. Pengesanan kotak subjek (YOLOX-L 640x640)
+        det_size = 640
+        ratio = min(det_size / max(1, orig_h), det_size / max(1, orig_w))
+        new_w, new_h = int(orig_w * ratio), int(orig_h * ratio)
+        padded = np.full((det_size, det_size, 3), 114, dtype=np.uint8)
+        padded[:new_h, :new_w] = cv2.resize(img_bgr, (new_w, new_h))
+        det_inp = np.transpose(padded.astype(np.float32), (2, 0, 1))[None, ...]
+        det_out = det_sess.run(None, {det_sess.get_inputs()[0].name: det_inp})[0]
+
+        # Decode grid YOLOX asas (strides 8, 16, 32)
+        grids, expanded_strides = [], []
+        for st in (8, 16, 32):
+            hs, ws = det_size // st, det_size // st
+            xv, yv = np.meshgrid(np.arange(ws), np.arange(hs))
+            g = np.stack((xv, yv), 2).reshape(1, -1, 2)
+            grids.append(g)
+            expanded_strides.append(np.full((*g.shape[:2], 1), st))
+        grids = np.concatenate(grids, 1)
+        expanded_strides = np.concatenate(expanded_strides, 1)
+        pred = det_out.copy()
+        pred[..., :2] = (pred[..., :2] + grids) * expanded_strides
+        pred[..., 2:4] = np.exp(pred[..., 2:4]) * expanded_strides
+        pred = pred[0]
+
+        obj_conf = pred[:, 4:5] * pred[:, 5:]
+        cls_ids = obj_conf.argmax(axis=1)
+        cls_scores = obj_conf.max(axis=1)
+        keep = (cls_ids == 0) & (cls_scores >= 0.3)
+        boxes: List[List[float]] = []
+        if np.any(keep):
+            cand = pred[keep]
+            sc = cls_scores[keep]
+            cx, cy, bw, bh = cand[:, 0], cand[:, 1], cand[:, 2], cand[:, 3]
+            x1 = np.clip((cx - bw / 2.0) / ratio, 0, orig_w)
+            y1 = np.clip((cy - bh / 2.0) / ratio, 0, orig_h)
+            x2 = np.clip((cx + bw / 2.0) / ratio, 0, orig_w)
+            y2 = np.clip((cy + bh / 2.0) / ratio, 0, orig_h)
+            order = cv2.dnn.NMSBoxes(
+                bboxes=np.stack([x1, y1, x2 - x1, y2 - y1], axis=1).tolist(),
+                scores=sc.tolist(),
+                score_threshold=0.3,
+                nms_threshold=0.45,
+            )
+            if len(order) > 0:
+                for i in np.array(order).flatten()[:6]:
+                    boxes.append([float(x1[i]), float(y1[i]), float(x2[i]), float(y2[i])])
+
+        if not boxes:
+            boxes = [[0.0, 0.0, float(orig_w), float(orig_h)]]
+
+        # 2. Anggaran titik sendi SimCC (RTMPose 288x384)
+        canvas = np.zeros((orig_h, orig_w, 3), dtype=np.uint8)
+        in_w, in_h = 288, 384
+        mean = np.array([123.675, 116.28, 103.53], dtype=np.float32)
+        std = np.array([58.395, 57.12, 57.375], dtype=np.float32)
+        detected_subjects = 0
+
+        for bx1, by1, bx2, by2 in boxes:
+            bw_f = max(1.0, bx2 - bx1)
+            bh_f = max(1.0, by2 - by1)
+            cx_f = bx1 + bw_f / 2.0
+            cy_f = by1 + bh_f / 2.0
+            scale_x, scale_y = bw_f * 1.25, bh_f * 1.25
+            ar = in_w / float(in_h)
+            if scale_x > ar * scale_y:
+                scale_y = scale_x / ar
+            else:
+                scale_x = scale_y * ar
+
+            src_pts = np.array([
+                [cx_f - scale_x / 2, cy_f - scale_y / 2],
+                [cx_f + scale_x / 2, cy_f - scale_y / 2],
+                [cx_f - scale_x / 2, cy_f + scale_y / 2],
+            ], dtype=np.float32)
+            dst_pts = np.array([[0, 0], [in_w, 0], [0, in_h]], dtype=np.float32)
+            warp_m = cv2.getAffineTransform(src_pts, dst_pts)
+            inv_m = cv2.getAffineTransform(dst_pts, src_pts)
+            crop = cv2.warpAffine(img_bgr, warp_m, (in_w, in_h))
+            crop_norm = (crop.astype(np.float32) - mean) / std
+            pose_inp = np.transpose(crop_norm, (2, 0, 1))[None, ...]
+
+            simcc_x, simcc_y = pose_sess.run(None, {pose_sess.get_inputs()[0].name: pose_inp})
+            sx_locs = np.argmax(simcc_x[0], axis=-1) / 2.0
+            sy_locs = np.argmax(simcc_y[0], axis=-1) / 2.0
+            sx_val = np.max(simcc_x[0], axis=-1)
+            sy_val = np.max(simcc_y[0], axis=-1)
+            kpt_scores = np.minimum(sx_val, sy_val)
+
+            pts_crop = np.stack([sx_locs, sy_locs, np.ones_like(sx_locs)], axis=1)
+            pts_orig = (inv_m @ pts_crop.T).T
+            _dwpose_draw_skeleton(canvas, pts_orig, kpt_scores, thr=score_thr)
+            detected_subjects += 1
+
+        out_img = Image.fromarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
+        b64_out, actual_dims = _pil_to_b64(out_img, out_format=out_format)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        return {
+            "ok": True,
+            "mode": "DWPOSE",
+            "models": ["DWPose-yolox_l.onnx", "DWPose-dw-ll_ucoco_384.onnx"],
+            "detected_subjects": detected_subjects,
+            "dimensions": actual_dims,
+            "output_format": out_format,
+            "image_b64": b64_out,
+            "metrics": {
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "intra_op_threads": ONNX_INTRA_THREADS,
+                "pool_snapshot": POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "DWPOSE", "error": str(exc)}
+    finally:
+        with _ONNX_LOCK:
+            _ONNX_ACTIVE_COUNT = max(0, _ONNX_ACTIVE_COUNT - 1)
+            now_ts = time.time()
+            _ONNX_LAST_USED["dwpose_yolox"] = now_ts
+            _ONNX_LAST_USED["dwpose_rtmpose"] = now_ts
+        _ONNX_SEM.release()
+
+
 @spaces.GPU(duration=10)
 def gpu_probe_slot() -> Dict[str, Any]:
     """Penanda syarat startup platform [wajib]; tidak pernah dipanggil dalam aliran CPU utama."""
@@ -1243,6 +1703,7 @@ def gpu_probe_slot() -> Dict[str, Any]:
 
 def force_unload_ram() -> Dict[str, Any]:
     POOL_MANAGER.unload_idle_or_all(force=False)
+    _unload_idle_onnx_sessions(force=False)
     return get_health_status()
 
 
@@ -1305,6 +1766,17 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
     flux_up_btn.click(fn=run_flux_and_upscale, inputs=api_in, outputs=api_out, api_name="flux_and_upscale")
     unload_btn.click(fn=force_unload_ram, outputs=status_box, api_name="unload")
     probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
+
+    with gr.Row():
+        rmbg2_btn = gr.Button("RMBG-2.0 Remove BG", variant="secondary")
+        birefnet_btn = gr.Button("BiRefNet Cutout", variant="secondary")
+        dwpose_btn = gr.Button("DWPose Extract", variant="secondary")
+        depth_btn = gr.Button("Depth Anything V2", variant="secondary")
+
+    rmbg2_btn.click(fn=run_rmbg2_remove, inputs=api_in, outputs=api_out, api_name="rmbg2_remove")
+    birefnet_btn.click(fn=run_birefnet_cutout, inputs=api_in, outputs=api_out, api_name="birefnet_cutout")
+    dwpose_btn.click(fn=run_dwpose_extract, inputs=api_in, outputs=api_out, api_name="dwpose_extract")
+    depth_btn.click(fn=run_depth_extract, inputs=api_in, outputs=api_out, api_name="depth_extract")
 
 demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
 demo.launch(server_name="0.0.0.0", server_port=7860)

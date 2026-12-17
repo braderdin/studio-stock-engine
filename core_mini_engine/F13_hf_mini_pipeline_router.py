@@ -54,6 +54,16 @@ from core_mini_engine.F12_hf_stock_commercial_packager import (
     DEFAULT_TARGET_MIN_MP,
     get_mini_stock_packager,
 )
+from core_mini_engine.F14_hf_flux2_outpaint_lora_engine import get_mini_outpaint_engine
+from core_mini_engine.F15_hf_flux2_object_remove_lora_engine import get_mini_object_remove_engine
+from core_mini_engine.F16_hf_flux2_zoom_lora_engine import get_mini_zoom_engine
+from core_mini_engine.F17_hf_flux2_animestyle_lora_engine import get_mini_animestyle_engine
+from core_mini_engine.F18_hf_flux2_spritesheet_lora_engine import get_mini_spritesheet_engine
+from core_mini_engine.F19_hf_flux2_doodle_lora_engine import get_mini_doodle_engine
+from core_mini_engine.F20_hf_rmbg2_bg_remover import get_mini_rmbg2_remover
+from core_mini_engine.F21_hf_birefnet_cutout_engine import get_mini_birefnet_engine
+from core_mini_engine.F22_hf_dwpose_extractor import get_mini_dwpose_extractor
+from core_mini_engine.F23_hf_depth_anything_v2_extractor import get_mini_depth_v2_extractor
 
 # [PENANDA FUNGSI: F13_01_TETAPAN_PENGHALA_DAN_PROFIL_GAYA]
 SUPPORTED_STYLE_MODES: List[str] = [
@@ -62,9 +72,15 @@ SUPPORTED_STYLE_MODES: List[str] = [
     "COMIC",
     "CONSISTENCY",
     "POSE_REFCONTROL",
+    "OUTPAINT",
+    "OBJECT_REMOVE",
+    "RED_ZOOM",
+    "ANIME_STYLE",
+    "SPRITESHEET",
+    "SCRIBBLY_DOODLE",
 ]
 
-MAX_CLIENT_BATCH_WORKERS: int = 10
+MAX_CLIENT_BATCH_WORKERS: int = 2
 
 
 # [PENANDA FUNGSI: F13_02_KELAS_PENGHALA_PAIP_MINI_ENGINE]
@@ -80,6 +96,16 @@ class MiniEnginePipelineRouter:
         self.flux_comic = get_mini_comic_engine()
         self.flux_consistency = get_mini_consistency_engine()
         self.flux_pose = get_mini_pose_refcontrol_engine()
+        self.flux_outpaint = get_mini_outpaint_engine()
+        self.flux_object_remove = get_mini_object_remove_engine()
+        self.flux_zoom = get_mini_zoom_engine()
+        self.flux_animestyle = get_mini_animestyle_engine()
+        self.flux_spritesheet = get_mini_spritesheet_engine()
+        self.flux_doodle = get_mini_doodle_engine()
+        self.onnx_rmbg2 = get_mini_rmbg2_remover()
+        self.onnx_birefnet = get_mini_birefnet_engine()
+        self.onnx_dwpose = get_mini_dwpose_extractor()
+        self.onnx_depth_v2 = get_mini_depth_v2_extractor()
         self.packager = get_mini_stock_packager()
 
     @staticmethod
@@ -100,6 +126,20 @@ class MiniEnginePipelineRouter:
             "POSE": "POSE_REFCONTROL",
             "REFCONTROL": "POSE_REFCONTROL",
             "POSE_REFCONTROL": "POSE_REFCONTROL",
+            "OUTPAINT": "OUTPAINT",
+            "OBJECT_REMOVE": "OBJECT_REMOVE",
+            "OBJECT-REMOVE": "OBJECT_REMOVE",
+            "REMOVE": "OBJECT_REMOVE",
+            "RED_ZOOM": "RED_ZOOM",
+            "RED-ZOOM": "RED_ZOOM",
+            "ZOOM": "RED_ZOOM",
+            "ANIME_STYLE": "ANIME_STYLE",
+            "ANIME": "ANIME_STYLE",
+            "KONI_ANIMESTYLE": "ANIME_STYLE",
+            "SPRITESHEET": "SPRITESHEET",
+            "SPRITE": "SPRITESHEET",
+            "SCRIBBLY_DOODLE": "SCRIBBLY_DOODLE",
+            "DOODLE": "SCRIBBLY_DOODLE",
         }
         if key not in aliases:
             raise ValueError(f"Mod gaya tidak sah: '{style_mode}'. Pilihan: {SUPPORTED_STYLE_MODES}")
@@ -110,8 +150,10 @@ class MiniEnginePipelineRouter:
         prof = str(upscaler_profile or "auto").strip().lower()
         if prof != "auto":
             return prof
-        if norm_style in ("PIXEL_ART", "COMIC"):
+        if norm_style in ("PIXEL_ART", "COMIC", "ANIME_STYLE", "SCRIBBLY_DOODLE"):
             return "anime"
+        if norm_style in ("RED_ZOOM", "SPRITESHEET"):
+            return "ultrasharp"
         return "photo"
 
     def _dispatch_generation(
@@ -203,6 +245,116 @@ class MiniEnginePipelineRouter:
                 steps=steps,
                 cfg_scale=cfg_scale,
                 seed=seed,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "OUTPAINT":
+            if init_image_path is None:
+                raise ValueError("Mod OUTPAINT memerlukan `init_image_path`.")
+            return self.flux_outpaint.outpaint_image(
+                init_image_path=init_image_path,
+                output_path=raw_output_path,
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.90,
+                strength=float(strength) if strength is not None else 0.72,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "OBJECT_REMOVE":
+            if init_image_path is None:
+                raise ValueError("Mod OBJECT_REMOVE memerlukan `init_image_path`.")
+            return self.flux_object_remove.remove_object(
+                init_image_path=init_image_path,
+                output_path=raw_output_path,
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.90,
+                strength=float(strength) if strength is not None else 0.70,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "RED_ZOOM":
+            if init_image_path is None:
+                raise ValueError("Mod RED_ZOOM memerlukan `init_image_path`.")
+            return self.flux_zoom.zoom_highlighted_area(
+                init_image_path=init_image_path,
+                output_path=raw_output_path,
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.90,
+                strength=float(strength) if strength is not None else 0.72,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "ANIME_STYLE":
+            return self.flux_animestyle.generate_anime_style(
+                prompt=prompt,
+                output_path=raw_output_path,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.85,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                init_image_path=init_image_path,
+                strength=float(strength) if strength is not None else 0.65,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "SPRITESHEET":
+            ref_list = [reference_image_path] if reference_image_path is not None else None
+            return self.flux_spritesheet.generate_spritesheet(
+                prompt=prompt,
+                output_path=raw_output_path,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.88,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                init_image_path=init_image_path,
+                ref_image_paths=ref_list,
+                strength=float(strength) if strength is not None else 0.68,
+                output_format="PNG",
+                task_tag=task_tag,
+            )
+
+        if norm_style == "SCRIBBLY_DOODLE":
+            return self.flux_doodle.generate_doodle(
+                prompt=prompt,
+                output_path=raw_output_path,
+                aspect_ratio=aspect_ratio,
+                width=width,
+                height=height,
+                lora_weight=float(lora_weight) if lora_weight is not None else 0.85,
+                steps=steps,
+                cfg_scale=cfg_scale,
+                seed=seed,
+                init_image_path=init_image_path,
+                strength=float(strength) if strength is not None else 0.65,
                 output_format="PNG",
                 task_tag=task_tag,
             )
@@ -445,7 +597,18 @@ class MiniEnginePipelineRouter:
                 "F11_hf_realesrgan_anime_upscaler",
                 "F12_hf_stock_commercial_packager",
                 "F13_hf_mini_pipeline_router",
+                "F14_hf_flux2_outpaint_lora_engine",
+                "F15_hf_flux2_object_remove_lora_engine",
+                "F16_hf_flux2_zoom_lora_engine",
+                "F17_hf_flux2_animestyle_lora_engine",
+                "F18_hf_flux2_spritesheet_lora_engine",
+                "F19_hf_flux2_doodle_lora_engine",
+                "F20_hf_rmbg2_bg_remover",
+                "F21_hf_birefnet_cutout_engine",
+                "F22_hf_dwpose_extractor",
+                "F23_hf_depth_anything_v2_extractor",
             ],
+            "total_connected_modules": 23,
             "hf_token_configured": bool(self.guard.hf_token),
         }
 

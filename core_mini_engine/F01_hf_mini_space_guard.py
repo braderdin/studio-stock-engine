@@ -45,9 +45,10 @@ SAFE_MIN_FREE_RAM_GB: float = 10.0
 SERVER_CONCURRENCY_LIMITS: Dict[str, int] = {
     "LLM": 15,
     "VLM": 15,
-    "FLUX": 10,
-    "UPSCALE": 10,
-    "TOTAL": 50,
+    "FLUX": 2,
+    "UPSCALE": 2,
+    "ONNX": 2,
+    "TOTAL": 36,
 }
 
 MINI_VAULT_14_ASSETS: Dict[str, Dict[str, Any]] = {
@@ -135,7 +136,81 @@ MINI_VAULT_14_ASSETS: Dict[str, Dict[str, Any]] = {
         "endpoint": "/upscale_image",
         "role": "Upscaler 4x ilustrasi, komik & pixel art (.safetensors)",
     },
+    "onnx_rmbg2": {
+        "filename": "RMBG-2.0-ONNX-model_int8.onnx",
+        "approx_mb": 348.12,
+        "endpoint": "/rmbg2_remove",
+        "role": "Pembuang latar belakang pantas CPU ONNX (INT8)",
+    },
+    "onnx_birefnet": {
+        "filename": "BiRefNet-ONNX-model.onnx",
+        "approx_mb": 927.61,
+        "endpoint": "/birefnet_cutout",
+        "role": "Pemotong subjek berketepatan tinggi CPU ONNX (FP32)",
+    },
+    "onnx_dwpose_yolox": {
+        "filename": "DWPose-yolox_l.onnx",
+        "approx_mb": 206.71,
+        "endpoint": "/dwpose_extract",
+        "role": "Pengesan kotak subjek YOLOX-L untuk DWPose",
+    },
+    "onnx_dwpose_rtmpose": {
+        "filename": "DWPose-dw-ll_ucoco_384.onnx",
+        "approx_mb": 128.17,
+        "endpoint": "/dwpose_extract",
+        "role": "Pengekstrak titik sendi/rangka DWPose",
+    },
+    "onnx_depth_v2_graph": {
+        "filename": "depth-anything-v2-base-ONNX-model.onnx",
+        "approx_mb": 0.13,
+        "endpoint": "/depth_extract",
+        "role": "Graf ONNX Depth Anything V2 Base",
+    },
+    "onnx_depth_v2_data": {
+        "filename": "depth-anything-v2-base-ONNX-model.onnx_data",
+        "approx_mb": 370.61,
+        "endpoint": "/depth_extract",
+        "role": "Berat ONNX FP32 Depth Anything V2 Base",
+    },
+    "lora_outpaint": {
+        "filename": "flux2-klein-4B_outpaint-lora.safetensors",
+        "approx_mb": 72.52,
+        "endpoint": "/flux_generate",
+        "role": "Outpaint LoRA (luaskan sempadan hijau #00FF00)",
+    },
+    "lora_object_remove": {
+        "filename": "flux2-klein-4B_object-remove-lora.safetensors",
+        "approx_mb": 55.73,
+        "endpoint": "/flux_generate",
+        "role": "Object Remove LoRA (padam objek bertanda)",
+    },
+    "lora_red_zoom": {
+        "filename": "flux2-klein-4B_red-zoom-lora.safetensors",
+        "approx_mb": 72.52,
+        "endpoint": "/flux_generate",
+        "role": "Red Zoom LoRA (perincian kawasan bertanda merah)",
+    },
+    "lora_koni_animestyle": {
+        "filename": "flux2-klein-4B_koni_animestyle-lora.safetensors",
+        "approx_mb": 176.27,
+        "endpoint": "/flux_generate",
+        "role": "Anime Style LoRA (ilustrasi anime moden)",
+    },
+    "lora_spritesheet": {
+        "filename": "flux2-klein-4B_spritesheet-lora.safetensors",
+        "approx_mb": 72.52,
+        "endpoint": "/flux_generate",
+        "role": "Spritesheet LoRA (2x2 multi-view asset sheet)",
+    },
+    "lora_scribbly_doodle": {
+        "filename": "flux2-klein-4B_scribbly-doodle-lora.safetensors",
+        "approx_mb": 22.05,
+        "endpoint": "/flux_generate",
+        "role": "Scribbly Doodle LoRA (gaya lakaran ringkas)",
+    },
 }
+
+MINI_VAULT_26_ASSETS = MINI_VAULT_14_ASSETS
 
 
 # [PENANDA FUNGSI: F01_02_PENGESANAN_KONFIGURASI_ENV_LOCAL]
@@ -317,6 +392,7 @@ class MiniEngineSpaceGuard:
             "elapsed_sec": elapsed,
             "total_models_cached": len(cached_names),
             "all_14_models_ready": len(missing_files) == 0,
+            "all_26_models_ready": len(missing_files) == 0,
             "missing_files": missing_files,
             "ram_used_gb": pool.get("ram_used_gb"),
             "ram_limit_gb": pool.get("ram_limit_gb"),

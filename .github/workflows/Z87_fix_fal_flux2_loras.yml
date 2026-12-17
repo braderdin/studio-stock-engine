@@ -1,0 +1,59 @@
+name: "Z87 - Fix fal FLUX.2-klein-4B LoRA Keys & Re-upload"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Nama repo model sasaran di Hugging Face"
+        required: true
+        default: "braderdin007/qwen3.5-4b-vlm-gguf"
+        type: string
+      space_id:
+        description: "HF Space ID untuk restart selepas muat naik"
+        required: true
+        default: "braderdin007/mini-engine"
+        type: string
+      dry_run:
+        description: "Ujian pengesahan sumber sahaja (tanpa muat naik)"
+        required: false
+        default: false
+        type: boolean
+      restart_space:
+        description: "Restart HF Space secara automatik selepas berjaya"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  fix-fal-flux2-loras:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+
+      - name: "2. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Pasang huggingface_hub"
+        run: pip install -q "huggingface-hub>=0.28.0"
+
+      - name: "4. Baiki Awalan Kunci Tensor & Muat Naik Semula 4 LoRA"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          SPACE_ID: ${{ inputs.space_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RESTART_SPACE: ${{ inputs.restart_space }}
+        run: |
+          ARGS="--target-repo \"$TARGET_REPO\" --space-id \"$SPACE_ID\""
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "$RESTART_SPACE" = "true" ]; then
+            ARGS="$ARGS --restart-space"
+          fi
+          eval python3 tools/Z87_fix_fal_flux2_loras.py $ARGS

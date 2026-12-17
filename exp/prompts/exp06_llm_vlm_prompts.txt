@@ -1,0 +1,12 @@
+# ==============================================================================
+# EXP06 - KOLEKSI PROM UJIAN LLM (F02) & VLM (F03)
+# Format setiap baris: KOD | MOD | PROMPT
+# ==============================================================================
+LLM_FAST_01|NO_THINK|Give 3 concise commercial stock photography lighting tips in English without markdown bullets.
+LLM_FAST_02|NO_THINK|Write a single descriptive stock photo title (max 12 words) for morning mist over tea plantations in Cameron Highlands.
+LLM_JSON_01|JSON|Return a valid JSON object with keys "title" (string), "category" (string), and "keywords" (array of 8 lowercase English stock keywords) for a golden hour coastal cliff seascape.
+LLM_THINK_200|THINK_200|Explain why soft morning window light improves product photography for commercial stock marketplaces. Keep the final answer around 200 characters (about 2 short sentences), plain English text only.
+LLM_THINK_500|THINK_500|Explain the practical differences between natural overcast daylight and harsh midday sunlight for outdoor landscape stock photography. Keep the final answer around 500 characters in plain English prose.
+LLM_THINK_1000|THINK_1000|Write a detailed technical guide explaining how to compose authentic minimalist workspace stock photos that sell consistently on microstock agencies. Cover lighting direction, negative space, color harmony, and prop restraint. Aim for around 1000 characters in plain English prose.
+LLM_THINK_2000|THINK_2000|Write a comprehensive technical essay about building an autonomous visual content production pipeline for commercial microstock photography covering nature, architecture, 3D graphics, and stylized illustration (no realistic human portraits). Address composition standards, upscaling to 4MP+ at 300 DPI, automated quality auditing, metadata hygiene, and asset diversity. Aim for around 2000 characters in plain English prose.
+VLM_AUDIT_01|VLM|Inspect this generated image for commercial stock readiness: verify sharpness, natural lighting balance, structural coherence, and confirm zero text or watermark artifacts.

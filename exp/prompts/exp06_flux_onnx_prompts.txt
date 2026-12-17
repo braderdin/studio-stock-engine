@@ -1,0 +1,18 @@
+# ==============================================================================
+# EXP06 - KOLEKSI PROM UJIAN FLUX.2-KLEIN-4B Q8_0, LORA & ONNX (F04 - F23)
+# Format setiap baris: KOD | GAYA | RATIO | PROMPT
+# ==============================================================================
+F04_BASE_01|BASE|3:2|Authentic natural daylight photograph of a ceramic pour-over coffee dripper on a warm walnut wooden table beside a sunlit window, soft morning shadows, crisp texture, 35mm lens depth of field, no text, no watermark
+F04_BASE_02|BASE|4:3|Architectural minimalist concrete courtyard with a tranquil reflecting water pool and green fern planters under soft overcast daylight, clean geometric lines, natural tones, realistic photography, no text
+F04_I2I_01|I2I|3:2|Transform the wooden table scene into warm golden sunset hour lighting with amber sunbeams across the ceramic coffee dripper and subtle steam rising, photorealistic, no text
+F05_PIXEL_01|PIXEL_ART|1:1|Cozy retro isometric herbal apothecary shop interior with glowing glass potion bottles, wooden shelves, potted bonsai, warm lantern light
+F06_COMIC_01|COMIC|3:2|Scenic rooftop observatory overlooking a futuristic coastal harbor at twilight, telescope, lush potted plants, dramatic clouds, clean ink lines, no speech bubbles
+F07_CONSIST_01|CONSISTENCY|3:2|Same ceramic pour-over coffee dripper and wooden table setting captured from a slightly higher three-quarter angle with a linen napkin and morning dew on the window glass, consistent lighting and material texture
+F08_POSE_01|POSE_REFCONTROL|3:2|Reframed low-angle tabletop perspective of the same ceramic coffee vessel and wooden table composition with dramatic side window light and crisp shadow geometry
+F13_PIPE_01|BASE|3:2|Natural morning photograph of fresh artisan sourdough bread loaves cooling on a wire rack over a rustic linen cloth in a sunlit bakery kitchen, warm organic tones, shallow depth of field, no text
+F14_OUTPAINT_01|OUTPAINT|3:2|Fill the green spaces according to the image, seamlessly extending the sunlit walnut wooden table and soft morning window background
+F15_REMOVE_01|OBJECT_REMOVE|3:2|Remove the highlighted object from the scene and reconstruct the natural walnut wood grain seamlessly
+F16_ZOOM_01|RED_ZOOM|1:1|Zoom into the red highlighted area showing crisp ceramic glaze texture and warm morning light reflections
+F17_ANIME_01|ANIME_STYLE|3:2|anime_style, peaceful hillside train station at golden sunset with blooming cherry blossoms, distant coastal town, crisp cel shading, no text
+F18_SPRITE_01|SPRITESHEET|1:1|2x2 multi-view sprite sheet grid of a stylized retro camper van toy vehicle, front side back and isometric views, solid red background
+F19_DOODLE_01|SCRIBBLY_DOODLE|1:1|scribbly doodle illustration of potted indoor plants, coffee mug, and open sketchbook on a cozy desk, playful loose ink lines, minimalist white background

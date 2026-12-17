@@ -53,7 +53,7 @@ from G06_creative_db_vector_store import (
 )
 
 KEYWORDS_PATH = ENGINE_DIR / "prompts" / "G01_seed_keywords.txt"
-STATE_PATH = DATA_CREATIVE_DIR / "G01_ss_www_state.json"
+STATE_PATH = PROJECT_ROOT / "temp" / "g01_ss_www_state.json"
 TEMP_SOURCES_DIR = PROJECT_ROOT / "temp" / "g01_sources"
 DEFAULT_G01_JSON = PROJECT_ROOT / "temp" / "g01_harvested_sources.json"
 
@@ -343,7 +343,7 @@ def harvest_reference_images(
     search_url = keyword_to_search_url(chosen_kw)
 
     if headless is None:
-        headless = os.getenv("GITHUB_ACTIONS") == "true"
+        headless = True
 
     state_dict = load_www_session_from_redis()
     if not state_dict:
@@ -363,6 +363,7 @@ def harvest_reference_images(
     ua_saved = str(state_dict.get("user_agent") or "")
     harvested: List[Dict[str, Any]] = []
 
+    t_g01 = time.perf_counter()
     log_g01(f"Menuai rujukan [{chosen_kw}] -> {search_url} (limit={limit}, headless={headless})")
     with CamoufoxCls(headless=headless, geoip=True, i_know_what_im_doing=True) as browser:
         context = browser.new_context(
@@ -460,7 +461,7 @@ def harvest_reference_images(
     }
     save_json_path.parent.mkdir(parents=True, exist_ok=True)
     save_json_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    log_g01(f"Selesai menuai {len(harvested)} imej rujukan -> {save_json_path.name}")
+    log_g01(f"Selesai menuai {len(harvested)} imej rujukan -> {save_json_path.name} ({time.perf_counter() - t_g01:.2f}s)")
     return result
 
 
@@ -495,6 +496,6 @@ if __name__ == "__main__":
         out = harvest_reference_images(
             keyword=args.keyword or None,
             limit=args.limit,
-            headless=True if args.headless else False,
+            headless=True,
         )
         print(json.dumps(out, indent=2, ensure_ascii=False))

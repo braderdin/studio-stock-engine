@@ -127,11 +127,13 @@ def run_live_creative_pipeline(
 
     try:
         # 1. G01 — Tuai rujukan daripada www.shutterstock.com
+        t_s1 = time.perf_counter()
         g01_res = harvest_reference_images(
             keyword=keyword or None,
             limit=limit,
-            headless=headless,
+            headless=True if headless is None else headless,
         )
+        log_g07(f"Langkah G01 selesai dalam {time.perf_counter() - t_s1:.2f}s")
         if not g01_res.get("ok"):
             err_msg = str(g01_res.get("error") or "G01 gagal menuai imej.")
             log_g07(f"G01 gagal: {err_msg}")
@@ -147,12 +149,14 @@ def run_live_creative_pipeline(
             log_g07(f"--- Memproses aset [{idx}/{total_src}] ({source_id}) ---")
 
             # 2. G02 — VLM 512px (teks penuh tanpa pemotongan)
+            t_s2 = time.perf_counter()
             g02_res = translate_reference_image(
                 image_path=src.get("local_image_path", ""),
                 source_meta=src,
                 image_index=idx,
                 total_images=total_src,
             )
+            log_g07(f"Langkah G02 selesai ({time.perf_counter() - t_s2:.2f}s)")
             if not g02_res.get("ok"):
                 failed_count += 1
                 log_g07(f"G02 gagal untuk {source_id}: {g02_res.get('error')}")
@@ -173,25 +177,31 @@ def run_live_creative_pipeline(
             })
 
             # 3. G03 — LLM Restyle (buang signmark, kekalkan ucapan, Vector enrich tidak menyekat)
+            t_s3 = time.perf_counter()
             g03_res = restyle_from_vlm_item(g02_res, use_vector_enrich=not no_vector)
+            log_g07(f"Langkah G03 selesai ({time.perf_counter() - t_s3:.2f}s)")
             if not g03_res.get("ok"):
                 failed_count += 1
                 log_g07(f"G03 gagal untuk {source_id}: {g03_res.get('error')}")
                 continue
 
             # 4. G04 — Base FLUX + 0-2 LoRA + Upscale 4x
+            t_s4 = time.perf_counter()
             g04_res = render_and_upscale_item(g03_res, steps=steps)
+            log_g07(f"Langkah G04 selesai ({time.perf_counter() - t_s4:.2f}s)")
             if not g04_res.get("ok"):
                 failed_count += 1
                 log_g07(f"G04 gagal untuk {source_id}: {g04_res.get('error')}")
                 continue
 
             # 5. G05 — JPEG 100% (300 DPI) + Profil Metadata Komputer + Telegram
+            t_s5 = time.perf_counter()
             g05_res = package_and_upload_item(
                 g04_res,
                 profile_id=profile_id or None,
                 skip_telegram=skip_telegram,
             )
+            log_g07(f"Langkah G05 selesai ({time.perf_counter() - t_s5:.2f}s)")
             if not g05_res.get("ok"):
                 failed_count += 1
                 log_g07(f"G05 gagal untuk {g04_res.get('asset_id')}: {g05_res.get('error')}")
@@ -345,7 +355,7 @@ if __name__ == "__main__":
         limit=args.limit,
         profile_id=args.profile or None,
         steps=args.steps,
-        headless=True if args.headless else False,
+        headless=True,
         skip_telegram=args.skip_telegram,
         no_vector=args.no_vector,
         no_unload=args.no_unload,

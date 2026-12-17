@@ -31,10 +31,14 @@ except ImportError:
 
 MODEL_REPO = os.getenv("HF_MODEL_REPO", "braderdin007/qwen3.5-4b-vlm-gguf")
 SD_CPP_LATEST_API = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest"
+_SD_CLI_CACHE: Dict[str, Any] = {"bin": None, "env": None, "help": ""}
 
 
 def _ensure_compatible_sd_cli(vault_sd_cli: Path) -> tuple[Path, dict[str, str]]:
     """Mengesahkan binari sd-cli; guna arkib rasmi Linux CPU jika GLIBC tidak serasi."""
+    if _SD_CLI_CACHE["bin"] is not None and Path(_SD_CLI_CACHE["bin"]).exists():
+        return _SD_CLI_CACHE["bin"], _SD_CLI_CACHE["env"]
+
     fallback_dir = DISK_CACHE_DIR / "sd_cpp_ubuntu24"
     fallback_bin = fallback_dir / "sd-cli"
 
@@ -46,11 +50,13 @@ def _ensure_compatible_sd_cli(vault_sd_cli: Path) -> tuple[Path, dict[str, str]]
                 prev_ld = env_chk.get("LD_LIBRARY_PATH", "")
                 env_chk["LD_LIBRARY_PATH"] = f"{cand.parent}:{prev_ld}" if prev_ld else str(cand.parent)
                 proc = subprocess.run([str(cand), "--help"], env=env_chk, capture_output=True, text=True, timeout=10)
+                help_txt = f"{proc.stdout}\n{proc.stderr}"
                 if proc.returncode in (0, 1) and (
                     "--diffusion-model" in proc.stdout
                     or "-m" in proc.stdout
                     or "--upscale-model" in proc.stdout
                 ):
+                    _SD_CLI_CACHE.update({"bin": cand, "env": env_chk, "help": help_txt})
                     return cand, env_chk
             except Exception:
                 pass
@@ -105,6 +111,12 @@ def _ensure_compatible_sd_cli(vault_sd_cli: Path) -> tuple[Path, dict[str, str]]
     env_ready = os.environ.copy()
     prev_ld = env_ready.get("LD_LIBRARY_PATH", "")
     env_ready["LD_LIBRARY_PATH"] = f"{fallback_dir}:{prev_ld}" if prev_ld else str(fallback_dir)
+    try:
+        _hp = subprocess.run([str(fallback_bin), "--help"], env=env_ready, capture_output=True, text=True, timeout=10)
+        _h_txt = f"{_hp.stdout}\n{_hp.stderr}"
+    except Exception:
+        _h_txt = ""
+    _SD_CLI_CACHE.update({"bin": fallback_bin, "env": env_ready, "help": _h_txt})
     return fallback_bin, env_ready
 DISK_CACHE_DIR = Path("/tmp/mini_engine_cache")
 DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -124,6 +136,16 @@ LORA_REGISTRY: Dict[str, str] = {
     "consist_20260314": "flux2-klein-4b_consist_20260314.safetensors",
     "pose": "flux2-klein-4b_refcontrol-pose.safetensors",
     "refcontrol-pose": "flux2-klein-4b_refcontrol-pose.safetensors",
+    "outpaint": "flux2-klein-4B_outpaint-lora.safetensors",
+    "object-remove": "flux2-klein-4B_object-remove-lora.safetensors",
+    "object_remove": "flux2-klein-4B_object-remove-lora.safetensors",
+    "red-zoom": "flux2-klein-4B_red-zoom-lora.safetensors",
+    "zoom": "flux2-klein-4B_red-zoom-lora.safetensors",
+    "koni_animestyle": "flux2-klein-4B_koni_animestyle-lora.safetensors",
+    "anime_style": "flux2-klein-4B_koni_animestyle-lora.safetensors",
+    "spritesheet": "flux2-klein-4B_spritesheet-lora.safetensors",
+    "scribbly-doodle": "flux2-klein-4B_scribbly-doodle-lora.safetensors",
+    "doodle": "flux2-klein-4B_scribbly-doodle-lora.safetensors",
 }
 
 UPSCALER_REGISTRY: Dict[str, str] = {
@@ -151,12 +173,24 @@ MODEL_SPECS: List[Tuple[str, float]] = [
     ("RealESRGAN_x4plus.safetensors", 60.0),
     ("RealESRGAN_x4plus_anime_6B.pth", 15.0),
     ("RealESRGAN_x4plus_anime_6B_diffusion_pytorch_model.safetensors", 15.0),
+    ("RMBG-2.0-ONNX-model_int8.onnx", 340.0),
+    ("BiRefNet-ONNX-model.onnx", 900.0),
+    ("DWPose-yolox_l.onnx", 200.0),
+    ("DWPose-dw-ll_ucoco_384.onnx", 125.0),
+    ("depth-anything-v2-base-ONNX-model.onnx", 0.1),
+    ("depth-anything-v2-base-ONNX-model.onnx_data", 360.0),
+    ("flux2-klein-4B_outpaint-lora.safetensors", 70.0),
+    ("flux2-klein-4B_object-remove-lora.safetensors", 50.0),
+    ("flux2-klein-4B_red-zoom-lora.safetensors", 70.0),
+    ("flux2-klein-4B_koni_animestyle-lora.safetensors", 170.0),
+    ("flux2-klein-4B_spritesheet-lora.safetensors", 70.0),
+    ("flux2-klein-4B_scribbly-doodle-lora.safetensors", 20.0),
 ]
 
 MAX_LLM_CONCURRENT = 15
 MAX_VLM_CONCURRENT = 15
-MAX_FLUX_CONCURRENT = 10
-MAX_UPSCALE_CONCURRENT = 10
+MAX_FLUX_CONCURRENT = 2
+MAX_UPSCALE_CONCURRENT = 2
 MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT
 
 DEFAULT_N_CTX = 16384
@@ -290,6 +324,18 @@ def hydrate_disk_cache(force: bool = False) -> Dict[str, Any]:
                     "size_mb": round(target.stat().st_size / (1024 ** 2), 2),
                     "cache_location": str(target),
                 })
+
+            # Sediakan symlink model.onnx_data bagi Depth Anything V2 untuk onnxruntime
+            depth_dir = DISK_CACHE_DIR / "depth_v2"
+            depth_src_g = DISK_CACHE_DIR / "depth-anything-v2-base-ONNX-model.onnx"
+            depth_src_d = DISK_CACHE_DIR / "depth-anything-v2-base-ONNX-model.onnx_data"
+            if depth_src_g.exists() and depth_src_d.exists():
+                depth_dir.mkdir(parents=True, exist_ok=True)
+                for link_name, target_f in (("model.onnx", depth_src_g), ("model.onnx_data", depth_src_d)):
+                    lp = depth_dir / link_name
+                    if lp.exists() or lp.is_symlink():
+                        lp.unlink(missing_ok=True)
+                    lp.symlink_to(target_f)
 
             hf_hub_cache = Path.home() / ".cache" / "huggingface" / "hub"
             if hf_hub_cache.exists():
@@ -438,9 +484,13 @@ class ConcurrentModelPoolManager:
         self._next_slot_id = 1
         self._last_idle_ts = time.time()
 
-    def _compute_optimal_threads(self, concurrent_count: int) -> int:
+    def _compute_optimal_threads(self, concurrent_count: int, kind: str = "LLM") -> int:
         total_vcpus = get_container_cpu_stats()["total_usable_vcpus"]
-        return max(1, min(16, total_vcpus // max(1, concurrent_count)))
+        norm = str(kind).upper()
+        if norm in ("FLUX", "UPSCALE"):
+            heavy_active = max(1, self._active_by_kind["FLUX"] + self._active_by_kind["UPSCALE"])
+            return max(4, min(16, total_vcpus // heavy_active))
+        return max(2, min(4, total_vcpus // max(1, concurrent_count)))
 
     def ensure_safe_ram_before_load(
         self,
@@ -513,7 +563,7 @@ class ConcurrentModelPoolManager:
                 self._active_by_kind[norm_kind] += 1
                 slot_id = self._next_slot_id
                 self._next_slot_id += 1
-                threads = self._compute_optimal_threads(self._active_calls)
+                threads = self._compute_optimal_threads(self._active_calls, kind=norm_kind)
 
             self.ensure_safe_ram_before_load(
                 required_ram_gb=estimated_ram_gb,
@@ -573,7 +623,7 @@ class ConcurrentModelPoolManager:
 
                 slot_id = self._next_slot_id
                 self._next_slot_id += 1
-                threads = self._compute_optimal_threads(active_now)
+                threads = self._compute_optimal_threads(active_now, kind=norm_kind)
 
             # 3. Semak batas selamat 10 GB RAM sebelum memuatkan worker baharu
             self.ensure_safe_ram_before_load(
@@ -996,11 +1046,7 @@ def run_flux_generate(payload_json: str) -> Dict[str, Any]:
         out_png = tmp_dir / "flux_out.png"
 
         sd_bin_exec, sd_env = _ensure_compatible_sd_cli(Path(assets["sd_cli"]))
-        try:
-            _hp = subprocess.run([str(sd_bin_exec), "--help"], env=sd_env, capture_output=True, text=True, timeout=10)
-            help_txt = f"{_hp.stdout}\n{_hp.stderr}"
-        except Exception:
-            help_txt = ""
+        help_txt = _SD_CLI_CACHE.get("help", "")
 
         model_flag = "--diffusion-model" if "--diffusion-model" in help_txt else "-m"
         llm_flag = "--llm" if "--llm" in help_txt else "--t5xxl"
@@ -1227,11 +1273,11 @@ threading.Thread(target=_background_supervisor, daemon=True).start()
 
 with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 + Upscalers (16 vCPU + 98 GB RAM)") as demo:
     gr.Markdown(
-        "## Mini-Engine Primary — 14 Model Cache (16 vCPU + 98 GB RAM | Penampan Selamat 10 GB RAM)\n"
+        "## Mini-Engine Primary — 26 Model Cache (16 vCPU + 98 GB RAM | Penampan Selamat 10 GB RAM)\n"
         "- **LLM & VLM (`Qwen3.5-4B-UD-Q4_K_XL` + `mmproj-F16`):** Maksimum **15 serentak** dengan Auto-Unload semasa melahu.\n"
-        "- **FLUX.2-klein-4B-Q8_0 & 4x Upscalers (`RealESRGAN` / `4x-UltraSharp`):** Maksimum **10 serentak** + Auto-Queue & **0 GB RAM melahu**."
+        "- **FLUX.2-klein-4B-Q8_0 (+10 LoRA) & 4x Upscalers:** Maksimum **2 serentak** + Auto-Queue & **0 GB RAM melahu**."
     )
-    status_box = gr.JSON(value=get_health_status, label="Status Cache Disk 14 Model, Konkurensi & Penampan Selamat 10 GB RAM")
+    status_box = gr.JSON(value=get_health_status, label="Status Cache Disk 26 Model, Konkurensi & Penampan Selamat 10 GB RAM")
     api_in = gr.Textbox(
         label="API Payload JSON (LLM / VLM / FLUX / Upscale)",
         value='{"mode": "LLM", "prompt": "List 3 concise photography composition tips.", "temperature": 0.2, "max_tokens": 256}',
@@ -1240,7 +1286,7 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
     api_out = gr.JSON(label="API Response JSON")
 
     with gr.Row():
-        health_btn = gr.Button("Semak & Segerak Cache 14 Model", variant="primary")
+        health_btn = gr.Button("Semak & Segerak Cache 26 Model", variant="primary")
         llm_btn = gr.Button("LLM (Teks)", variant="secondary")
         vlm_btn = gr.Button("VLM (Imej + Teks)", variant="secondary")
         flux_btn = gr.Button("FLUX.2-klein-4B Q8_0", variant="secondary")

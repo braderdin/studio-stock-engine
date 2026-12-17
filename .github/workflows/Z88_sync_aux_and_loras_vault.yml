@@ -1,0 +1,53 @@
+name: "Z88 - Sync Aux ONNX Models & FLUX.2-klein-4B LoRAs to HF Vault"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Nama repo model sasaran di Hugging Face"
+        required: true
+        default: "braderdin007/qwen3.5-4b-vlm-gguf"
+        type: string
+      dry_run:
+        description: "Ujian pengesahan sahaja (tanpa muat naik fail)"
+        required: false
+        default: false
+        type: boolean
+      force_overwrite:
+        description: "Timpa semula fail jika sudah wujud dalam repo"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  sync-aux-and-loras-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+
+      - name: "2. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Pasang huggingface_hub (hf-xet)"
+        run: pip install -q "huggingface-hub>=0.28.0"
+
+      - name: "4. Segerak & Namakan Semula 12 Fail Model Sokongan & LoRA ke Repo Sasaran"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
+        run: |
+          ARGS="--target-repo \"$TARGET_REPO\""
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "$FORCE_OVERWRITE" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          eval python3 tools/Z88_sync_aux_and_loras_vault.py $ARGS

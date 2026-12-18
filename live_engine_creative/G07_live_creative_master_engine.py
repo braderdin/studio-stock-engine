@@ -410,6 +410,9 @@ if __name__ == "__main__":
     parser.add_argument("--no-vector", action="store_true", help="Langkau carian & simpanan Vector.")
     parser.add_argument("--no-unload", action="store_true", help="Jangan panggil /unload selepas siap.")
     args = parser.parse_args()
+    if int(args.limit) <= 0:
+        print("SKIP G07: --limit 0 diterima — melangkau enjin G07.", flush=True)
+        raise SystemExit(0)
 
     result = run_live_creative_pipeline(
         keyword=args.keyword or None,

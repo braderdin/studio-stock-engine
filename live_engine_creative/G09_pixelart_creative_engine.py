@@ -411,6 +411,9 @@ def run_g09_llm_restyle(
 
 # [PENANDA FUNGSI: G09_05_ORKESTRASI_UTAMA]
 def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6, dry_run: bool = False) -> Dict[str, Any]:
+    if int(limit) <= 0:
+        log_g09("SKIP G09: limit=0 diterima — melangkau enjin Pixel Art.")
+        return {"ok": True, "skipped": True, "module": "G09_pixelart_creative_engine", "requested_limit": int(limit)}
     keywords = load_pixelart_keywords()
     run_id = f"{FILE_PREFIX}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
     conn = init_g09_db()

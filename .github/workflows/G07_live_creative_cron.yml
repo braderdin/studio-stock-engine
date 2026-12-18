@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "Bilangan gambar G07 per run (lalai: 5)"
+        description: "Bilangan gambar G07 per run (lalai: 5, set 0 untuk langkau)"
         required: false
         default: "5"
         type: choice
@@ -38,11 +38,12 @@ on:
         default: "6"
         type: string
       g09_limit:
-        description: "Bilangan gambar Pixel Art G09 per run (lalai: 5)"
+        description: "Bilangan gambar Pixel Art G09 per run (lalai: 5, set 0 untuk langkau)"
         required: false
         default: "5"
         type: choice
         options:
+          - "0"
           - "1"
           - "2"
           - "5"
@@ -124,10 +125,14 @@ jobs:
           INPUT_I2I_STEPS: ${{ github.event.inputs.i2i_steps || '6' }}
         run: |
           mkdir -p temp temp/g01_sources temp/g04_renders
-          python3 live_engine_creative/G07_live_creative_master_engine.py \
-            --limit "${INPUT_LIMIT}" \
-            --steps "${INPUT_STEPS}" \
-            --i2i-steps "${INPUT_I2I_STEPS}"
+          if [ "${INPUT_LIMIT:-0}" -le 0 ] 2>/dev/null; then
+            echo "SKIP G07: INPUT_LIMIT=${INPUT_LIMIT} — meneruskan ke enjin seterusnya (G09)."
+          else
+            python3 live_engine_creative/G07_live_creative_master_engine.py \
+              --limit "${INPUT_LIMIT}" \
+              --steps "${INPUT_STEPS}" \
+              --i2i-steps "${INPUT_I2I_STEPS}"
+          fi
 
       - name: "9. Jalankan Enjin Pixel Art G09"
         if: always()
@@ -142,10 +147,14 @@ jobs:
           INPUT_I2I_STEPS: ${{ github.event.inputs.i2i_steps || '6' }}
         run: |
           mkdir -p temp temp/g01_sources temp/g04_renders temp/g09_renders data/G_creative
-          python3 live_engine_creative/G09_pixelart_creative_engine.py \
-            --limit "${INPUT_G09_LIMIT}" \
-            --steps "${INPUT_STEPS}" \
-            --i2i-steps "${INPUT_I2I_STEPS}"
+          if [ "${INPUT_G09_LIMIT:-0}" -le 0 ] 2>/dev/null; then
+            echo "SKIP G09: INPUT_G09_LIMIT=${INPUT_G09_LIMIT} — melangkau enjin Pixel Art."
+          else
+            python3 live_engine_creative/G09_pixelart_creative_engine.py \
+              --limit "${INPUT_G09_LIMIT}" \
+              --steps "${INPUT_STEPS}" \
+              --i2i-steps "${INPUT_I2I_STEPS}"
+          fi
 
       - name: "10. Auto-Commit Selamat Pangkalan Data G_creative (.db & manifest .json)"
         if: always()

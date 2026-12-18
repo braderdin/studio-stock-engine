@@ -636,6 +636,10 @@ def harvest_reference_images(
     harvested: List[Dict[str, Any]] = []
     seen_hashes_run: set[str] = set()
     search_urls_used: List[str] = []
+    empty_pages_total = 0
+    empty_pages_streak = 0
+    keywords_checked = 0
+    stopped_early_by_block = False
 
     t_g01 = time.perf_counter()
     log_g01(
@@ -656,6 +660,7 @@ def harvest_reference_images(
             for kw_idx, chosen_kw in enumerate(selected_keywords, start=1):
                 if len(harvested) >= target_total:
                     break
+                keywords_checked += 1
                 if kw_idx > 1:
                     try:
                         # Ritme manusia ringkas sebelum bertukar ke kata kunci baharu
@@ -720,15 +725,31 @@ def harvest_reference_images(
                 )
 
                 log_g01(f"  Dikesan {len(raw_items)} calon imej untuk '{chosen_kw}'.")
-                if not raw_items and kw_idx == 1:
-                    try:
-                        dbg_png = PROJECT_ROOT / "temp" / "g01_debug_empty.png"
-                        dbg_html = PROJECT_ROOT / "temp" / "g01_debug_empty.html"
-                        page.screenshot(path=str(dbg_png), full_page=False)
-                        dbg_html.write_text(page.content()[:200000], encoding="utf-8")
-                        log_g01(f"  DEBUG disimpan: {dbg_png.name} & {dbg_html.name}")
-                    except Exception as dbg_exc:
-                        log_g01(f"  DEBUG gagal disimpan: {dbg_exc}")
+                if len(raw_items) == 0:
+                    empty_pages_total += 1
+                    empty_pages_streak += 1
+                    if empty_pages_total == 1:
+                        try:
+                            dbg_png = PROJECT_ROOT / "temp" / "g01_debug_empty.png"
+                            dbg_html = PROJECT_ROOT / "temp" / "g01_debug_empty.html"
+                            page.screenshot(path=str(dbg_png), full_page=False)
+                            dbg_html.write_text(page.content()[:200000], encoding="utf-8")
+                            log_g01(f"  DEBUG disimpan: {dbg_png.name} & {dbg_html.name}")
+                        except Exception as dbg_exc:
+                            log_g01(f"  DEBUG gagal disimpan: {dbg_exc}")
+                    log_g01(
+                        f"  Halaman kosong dikesan (berturut={empty_pages_streak}/3, jumlah={empty_pages_total})."
+                    )
+                    if empty_pages_streak >= 3:
+                        stopped_early_by_block = True
+                        log_g01(
+                            "  BERHENTI AWAL: 3 kata kunci berturut-turut pulang 0 calon — "
+                            "elak burukkan reputasi IP/sesi."
+                        )
+                        break
+                    continue
+                else:
+                    empty_pages_streak = 0
 
                 kw_cap = target_total if (keyword and keyword.strip()) else per_kw_cap
                 kw_taken = 0
@@ -771,13 +792,22 @@ def harvest_reference_images(
                         "harvested_at_utc": _now_utc_iso(),
                     })
 
-            # Kemas kini kuki terkini (sliding session) HANYA jika berjaya tuai >= 1 imej
-            if harvested:
+            # Kemas kini kuki Redis HANYA jika ada gambar dituai DAN tiada halaman kosong (0 sekatan)
+            if harvested and empty_pages_total == 0:
                 refreshed = context.storage_state()
                 refreshed["captured_at_utc"] = _now_utc_iso()
                 refreshed["user_agent"] = ua_saved
                 refreshed["site"] = "https://www.shutterstock.com/"
                 save_www_session_to_redis(refreshed)
+                log_g01(
+                    f"Kuki sesi Redis dikemas kini (semua {keywords_checked} kata kunci sihat, "
+                    f"{len(harvested)} imej dituai)."
+                )
+            elif harvested and empty_pages_total > 0:
+                log_g01(
+                    f"Langkau kemas kini sesi Redis ({empty_pages_total} halaman kosong dikesan; "
+                    f"{len(harvested)} imej sedia ada tetap dipulangkan, kuki bersih kekal selamat)."
+                )
             else:
                 log_g01("Langkau kemas kini sesi Redis (0 imej dituai — elak timpa kuki bersih).")
 
@@ -796,6 +826,9 @@ def harvest_reference_images(
         "search_url": search_urls_used[0] if search_urls_used else "",
         "search_urls_used": search_urls_used,
         "harvested_count": len(harvested),
+        "keywords_checked": keywords_checked,
+        "empty_pages_total": empty_pages_total,
+        "stopped_early_by_block": stopped_early_by_block,
         "ss_ledger_db_path": str(SS_LEDGER_DB_PATH),
         "items": harvested,
     }

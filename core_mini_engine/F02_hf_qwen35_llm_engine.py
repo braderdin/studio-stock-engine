@@ -35,8 +35,8 @@ from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
 # [PENANDA FUNGSI: F02_01_TETAPAN_LALAI_DAN_PRESET_MOOD_QWEN35]
 LLM_MODEL_FILENAME = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
 LLM_API_ENDPOINT = "/llm_chat"
-DEFAULT_N_CTX: int = 16384
-DEFAULT_MAX_TOKENS: int = 12288
+DEFAULT_N_CTX: int = 8192
+DEFAULT_MAX_TOKENS: int = 6500
 
 MOOD_PRESETS: Dict[str, Dict[str, Any]] = {
     "M1_JSON_METADATA": {

@@ -302,8 +302,9 @@ def run_g09_vlm_500(image_path: Path) -> Dict[str, Any]:
         image_source=str(image_path),
         image_max_dim=512,
         custom_prompt=prompt,
+        custom_system_prompt="You are a concise image captioner. Reply with plain valid JSON only.",
         temperature=0.2,
-        max_tokens=220,
+        max_tokens=3000,
     )
     raw = str(
         res.get("text")
@@ -362,7 +363,7 @@ def run_g09_llm_restyle(
         user_prompt=f"Create a fresh, vivid pixel art prompt and a UNIQUE creative stock title.\n\n{json.dumps(payload, ensure_ascii=False, indent=2)}",
         system_prompt=sys_prompt,
         temperature=0.55,
-        max_tokens=900,
+        max_tokens=5000,
         json_mode=True,
         enable_thinking=False,
         task_tag="G09_PIXELART_LLM",

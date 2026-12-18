@@ -43,7 +43,7 @@ VLM_MODEL_FILENAME = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
 VLM_MMPROJ_FILENAME = "mmproj-F16.gguf"
 VLM_API_ENDPOINT = "/vlm_chat"
 
-DEFAULT_N_CTX: int = 16384
+DEFAULT_N_CTX: int = 8192
 DEFAULT_MAX_TOKENS: int = 2500
 DEFAULT_IMAGE_DIM_PX: int = 384
 MAX_IMAGE_DIM_PX: int = 512
@@ -182,7 +182,7 @@ class MiniQwen35VLMAuditor:
             "n_ctx": DEFAULT_N_CTX,
             "max_tokens": int(max_tokens),
             "enable_thinking": False,
-            "strip_think": True,
+            "strip_think": False,
             "json_mode": not is_custom,
         }
 
@@ -207,7 +207,8 @@ class MiniQwen35VLMAuditor:
                 "error": raw_res.get("error") or "Ralat panggilan /vlm_chat.",
             }
 
-        clean_txt = _strip_think_and_fences(str(raw_res.get("text") or ""))
+        raw_srv_txt = str(raw_res.get("text") or "")
+        clean_txt = _strip_think_and_fences(raw_srv_txt)
         s_metrics = raw_res.get("metrics") if isinstance(raw_res.get("metrics"), dict) else {}
 
         if is_custom:
@@ -220,7 +221,7 @@ class MiniQwen35VLMAuditor:
                 "dimensions": prep["dimensions"],
                 "compressed_kb": prep["compressed_kb"],
                 "text": clean_txt,
-                "raw_text": clean_txt,
+                "raw_text": raw_srv_txt if not clean_txt else clean_txt,
                 "word_count": len(clean_txt.split()),
                 "elapsed_sec": elapsed_sec,
                 "space_metrics": s_metrics,

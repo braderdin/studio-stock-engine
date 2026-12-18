@@ -1,0 +1,57 @@
+# G08_pexels_seed_keywords.txt
+# Kata kunci carian khusus Pexels API (fokus fotografi, latar bersih, tekstur & suasana)
+# Satu kata kunci per baris. Baris bermula dengan # diabaikan.
+
+# Seasonal & Holiday Backgrounds
+christmas background bokeh
+winter snow forest
+holiday lights dark background
+new year celebration fireworks
+autumn maple leaves texture
+spring cherry blossom branch
+summer tropical leaves shadow
+festive candle warm glow
+
+# Clean Backgrounds & Textures
+minimalist gradient sky
+abstract fluid ink texture
+marble gold vein texture
+linen fabric woven texture
+vintage parchment paper texture
+pastel watercolor wash background
+dark navy moody background
+concrete wall minimalist shadow
+ocean ripples water texture
+soft clouds sunset sky
+
+# Food, Drink & Cozy Lifestyle
+coffee cup morning wooden table
+matcha tea ceramic cup
+artisan sourdough bread rustic
+healthy smoothie bowl overhead
+herbal tea dried flowers
+cozy reading corner warm light
+tropical fruit flat lay
+fresh bakery pastry table
+minimalist indoor plants sunlight
+vintage camera wooden desk
+
+# Nature & Scenic
+misty mountain sunrise landscape
+calm ocean waves sunset
+desert sand dunes warm light
+starry night milky way sky
+bamboo zen garden stones
+lavender field golden hour
+northern lights aurora night
+raindrops glass window city
+wildflower meadow sunlight
+wooden cabin forest autumn
+
+# Business, Workspace & Tech
+minimalist desk workspace laptop
+modern office glass architecture
+abstract glowing light trails
+solar panel renewable energy
+server room blue lighting
+minimalist notebook pen flat lay

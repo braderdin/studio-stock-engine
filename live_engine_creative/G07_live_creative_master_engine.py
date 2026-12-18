@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -35,6 +36,12 @@ if str(ENGINE_DIR) not in sys.path:
 
 from core_mini_engine.F01_hf_mini_space_guard import unload_mini_space_ram
 from G01_ss_www_session_harvester import harvest_reference_images, load_seed_keywords
+from G08_pexels_fallback_harvester import (
+    LEDGER_DB_PATH as G08_LEDGER_DB_PATH,
+    harvest_pexels_fallback_images,
+    load_pexels_seed_keywords,
+    mark_pexels_source_status,
+)
 from G02_vlm_scene_translator import translate_reference_image
 from G03_llm_creative_restyle import restyle_from_vlm_item
 from G04_flux_lora_upscale_renderer import render_and_upscale_item
@@ -99,6 +106,10 @@ def run_live_creative_pipeline(
             "manifest_path": str(db.manifest_path),
             "table_counts": db.get_table_counts(),
             "seed_keywords_count": len(kws),
+            "pexels_fallback_enabled": True,
+            "pexels_api_key_set": bool(os.getenv("SSE_PEXELS_API_KEY", "").strip()),
+            "pexels_seed_keywords_count": len(load_pexels_seed_keywords()),
+            "pexels_ledger_db": str(G08_LEDGER_DB_PATH),
             "metadata_profiles_count": len(profiles),
             "profile_override": profile_id or "AUTO_RANDOM",
             "redis_www_session_key": pol.get("REDIS_WWW_SESSION_KEY"),
@@ -111,6 +122,7 @@ def run_live_creative_pipeline(
             "auto_unload_space_ram": not no_unload,
             "pipeline_order": [
                 "G01_ss_www_session_harvester",
+                "G08_pexels_fallback_harvester (fallback if G01 fails or returns 0)",
                 "G02_vlm_scene_translator (512px)",
                 "G03_llm_creative_restyle (F02 + Vector enrich)",
                 "G04_flux_lora_upscale_renderer (F04 + 0-2 LoRA + 4x Upscale)",
@@ -134,15 +146,31 @@ def run_live_creative_pipeline(
             headless=True if headless is None else headless,
         )
         log_g07(f"Langkah G01 selesai dalam {time.perf_counter() - t_s1:.2f}s")
-        if not g01_res.get("ok"):
-            err_msg = str(g01_res.get("error") or "G01 gagal menuai imej.")
-            log_g07(f"G01 gagal: {err_msg}")
-            db.record_run_finish(run_id, 0, limit, time.perf_counter() - t_run, status="FAILED_G01")
-            return {"ok": False, "run_id": run_id, "stage": "G01", "error": err_msg}
+        src_items = list(g01_res.get("items") or []) if g01_res.get("ok") else []
+        source_stage_used = "G01"
+        if not g01_res.get("ok") or not src_items:
+            reason_g01 = str(g01_res.get("error") or "0 imej rujukan dituai")
+            log_g07(f"G01 tidak memulangkan calon ({reason_g01}). Mengaktifkan fallback G08 (Pexels)...")
+            t_fb = time.perf_counter()
+            g08_res = harvest_pexels_fallback_images(
+                keyword=keyword or None,
+                limit=limit,
+                per_page=80,
+            )
+            log_g07(f"Langkah fallback G08 selesai dalam {time.perf_counter() - t_fb:.2f}s")
+            if not g08_res.get("ok") or not (g08_res.get("items") or []):
+                err_msg = (
+                    f"G01 ({reason_g01}) & G08 fallback gagal: "
+                    f"{g08_res.get('error') or '0 imej Pexels dituai.'}"
+                )
+                log_g07(err_msg)
+                db.record_run_finish(run_id, 0, limit, time.perf_counter() - t_run, status="FAILED_G01_G08")
+                return {"ok": False, "run_id": run_id, "stage": "G01_G08", "error": err_msg}
+            src_items = list(g08_res.get("items") or [])
+            source_stage_used = "G08_PEXELS"
 
-        src_items = g01_res.get("items") or []
         total_src = len(src_items)
-        log_g07(f"G01 selesai: {total_src} imej rujukan sedia diproses.")
+        log_g07(f"{source_stage_used} selesai: {total_src} imej rujukan sedia diproses.")
 
         _g07_ok_count = 0
         _g07_target_limit = max(1, int(limit))
@@ -164,6 +192,8 @@ def run_live_creative_pipeline(
             log_g07(f"Langkah G02 selesai ({time.perf_counter() - t_s2:.2f}s)")
             if not g02_res.get("ok"):
                 failed_count += 1
+                if src.get("source_origin") == "pexels":
+                    mark_pexels_source_status(src, status="rejected", stage_note="G02_FAILED")
                 log_g07(f"G02 gagal untuk {source_id}: {g02_res.get('error')}")
                 continue
 
@@ -187,6 +217,8 @@ def run_live_creative_pipeline(
             log_g07(f"Langkah G03 selesai ({time.perf_counter() - t_s3:.2f}s)")
             if not g03_res.get("ok"):
                 failed_count += 1
+                if src.get("source_origin") == "pexels":
+                    mark_pexels_source_status(src, status="rejected", stage_note="G03_FAILED")
                 log_g07(f"G03 gagal untuk {source_id}: {g03_res.get('error')}")
                 continue
 
@@ -196,6 +228,8 @@ def run_live_creative_pipeline(
             log_g07(f"Langkah G04 selesai ({time.perf_counter() - t_s4:.2f}s)")
             if not g04_res.get("ok"):
                 failed_count += 1
+                if src.get("source_origin") == "pexels":
+                    mark_pexels_source_status(src, status="rejected", stage_note="G04_FAILED")
                 log_g07(f"G04 gagal untuk {source_id}: {g04_res.get('error')}")
                 continue
 
@@ -209,6 +243,8 @@ def run_live_creative_pipeline(
             log_g07(f"Langkah G05 selesai ({time.perf_counter() - t_s5:.2f}s)")
             if not g05_res.get("ok"):
                 failed_count += 1
+                if src.get("source_origin") == "pexels":
+                    mark_pexels_source_status(src, status="rejected", stage_note="G05_FAILED")
                 log_g07(f"G05 gagal untuk {g04_res.get('asset_id')}: {g05_res.get('error')}")
                 continue
 
@@ -304,6 +340,8 @@ def run_live_creative_pipeline(
                 f"ARKIB SELESAI [{asset_id}] | {g05_res.get('file_size_mb')} MB | "
                 f"profil={g05_res.get('metadata_profile_id')}"
             )
+            if src.get("source_origin") == "pexels":
+                mark_pexels_source_status(src, status="used", stage_note="G05_COMPLETED")
             _g07_ok_count += 1
 
         status = "SUCCESS" if completed_assets and failed_count == 0 else (

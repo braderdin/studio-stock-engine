@@ -100,6 +100,7 @@ jobs:
       - name: "8. Jalankan Enjin Induk G07"
         env:
           SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          SSE_PEXELS_API_KEY: ${{ secrets.SSE_PEXELS_API_KEY }}
           REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
           VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
           TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}

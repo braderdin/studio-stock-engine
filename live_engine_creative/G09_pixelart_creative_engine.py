@@ -108,7 +108,19 @@ def load_pixelart_keywords() -> List[str]:
 
 
 def _make_source_hash(src: Dict[str, Any]) -> str:
-    key = str(src.get("source_url") or src.get("image_url") or src.get("local_image_path") or src.get("source_id") or "")
+    local_p = Path(str(src.get("local_image_path") or src.get("local_path") or src.get("image_path") or ""))
+    if local_p.exists() and local_p.is_file():
+        return hashlib.sha1(local_p.read_bytes()).hexdigest()[:16]
+    key = str(
+        src.get("source_id")
+        or src.get("ss_id")
+        or src.get("pexels_id")
+        or src.get("item_url")
+        or src.get("preview_url")
+        or src.get("image_url")
+        or local_p.name
+        or ""
+    )
     return hashlib.sha1(key.encode("utf-8", errors="ignore")).hexdigest()[:16]
 
 
@@ -287,13 +299,20 @@ def run_g09_vlm_500(image_path: Path) -> Dict[str, Any]:
         '"detected_signmarks":"watermarks/logos or NONE","suggested_aspect_ratio":"16:9 or 3:2 or 1:1"}'
     )
     res = vlm.analyze_single_image(
-        image_source=image_path,
+        image_source=str(image_path),
         image_max_dim=512,
         custom_prompt=prompt,
         temperature=0.2,
         max_tokens=220,
     )
-    raw = str(res.get("text") or "").strip()
+    raw = str(
+        res.get("text")
+        or res.get("raw_text")
+        or res.get("analysis")
+        or res.get("content")
+        or res.get("output")
+        or ""
+    ).strip()
     data = _extract_json_object(raw)
     summary = str(data.get("scene_summary") or raw)[:VLM_MAX_CHARS].strip()
     greeting = str(data.get("detected_greeting_text") or "NONE").strip()
@@ -304,6 +323,8 @@ def run_g09_vlm_500(image_path: Path) -> Dict[str, Any]:
     is_i2i = bool(greeting and greeting.upper() not in ("NONE", "NULL", "N/A", ""))
     return {
         "ok": bool(res.get("ok")) and bool(summary),
+        "error": str(res.get("error") or ("VLM output kosong" if not summary else "")),
+        "res_keys": list(res.keys()) if isinstance(res, dict) else [],
         "scene_summary": summary,
         "scene_chars": len(summary),
         "detected_greeting_text": greeting if is_i2i else "NONE",
@@ -459,7 +480,7 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
     for idx, src in enumerate(sources, start=1):
         if len(completed) >= limit:
             break
-        src_path = Path(str(src.get("local_image_path") or ""))
+        src_path = Path(str(src.get("local_image_path") or src.get("local_path") or src.get("image_path") or ""))
         if not src_path.exists():
             continue
         src_hash = _make_source_hash(src)
@@ -473,6 +494,7 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
         # 2. VLM 500 aksara
         vlm_data = run_g09_vlm_500(src_path)
         if not vlm_data.get("ok"):
+            log_g09(f"  [VLM GAGAL] {vlm_data.get('error')} | keys={vlm_data.get('res_keys')}")
             redis_mark_seen_10d(redis_client, src_hash, "rejected")
             continue
         log_g09(f"  VLM ({vlm_data['elapsed_sec']}s | {vlm_data['scene_chars']} aksara | mode={vlm_data['render_mode']})")
@@ -489,6 +511,7 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
             recent_vectors=recent_vectors,
         )
         if not g03_item.get("ok"):
+            log_g09(f"  [LLM GAGAL] {g03_item.get('error')}")
             redis_mark_seen_10d(redis_client, src_hash, "rejected")
             continue
         g03_item["asset_id"] = asset_id

@@ -86,7 +86,7 @@ def run_live_creative_pipeline(
     """Menjalankan satu sesi penuh `live_engine_creative` (G01 -> G06)."""
     t_run = time.perf_counter()
     pol = load_creative_policy()
-    db = get_creative_db()
+    db = get_creative_db(read_only=bool(dry_run))
     cloud = get_creative_cloud_store()
     run_id = _new_run_id()
     theme_label = (keyword or "AUTO_ROTATE_SEED").strip()

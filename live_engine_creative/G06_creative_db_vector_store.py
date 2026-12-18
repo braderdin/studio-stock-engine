@@ -71,14 +71,16 @@ def compute_sha256_text(text: str) -> str:
 class CreativeDBManager:
     """Pengurus SQLite baca/tulis di data/G_creative/ dengan auto-split 30.0 MB."""
 
-    def __init__(self, data_dir: Path = DATA_CREATIVE_DIR, max_size_mb: float = 30.0) -> None:
+    def __init__(self, data_dir: Path = DATA_CREATIVE_DIR, max_size_mb: float = 30.0, read_only: bool = False) -> None:
         self.data_dir = data_dir
         self.manifest_path = data_dir / "G_creative_manifest.json"
         self.max_size_mb = float(max_size_mb)
+        self.read_only = bool(read_only)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.active_db_path, self.shard_number = self._resolve_active_shard()
-        self._ensure_schema(self.active_db_path)
-        self._update_manifest()
+        if not self.read_only:
+            self._ensure_schema(self.active_db_path)
+            self._update_manifest()
 
     def _resolve_active_shard(self) -> Tuple[Path, int]:
         shard_num = 1
@@ -479,9 +481,9 @@ class CreativeCloudStore:
 
 
 # [PENANDA FUNGSI: G06_04_SINGLETON_DAN_DRY_RUN]
-def get_creative_db() -> CreativeDBManager:
+def get_creative_db(read_only: bool = False) -> CreativeDBManager:
     pol = load_creative_policy()
-    return CreativeDBManager(max_size_mb=float(pol.get("DB_SHARD_MAX_MB", "30.0")))
+    return CreativeDBManager(max_size_mb=float(pol.get("DB_SHARD_MAX_MB", "30.0")), read_only=read_only)
 
 
 def get_creative_cloud_store() -> CreativeCloudStore:
@@ -493,7 +495,7 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true", help="Uji penciptaan DB, manifest JSON & semak struktur tanpa rangkaian.")
     args = parser.parse_args()
 
-    db = get_creative_db()
+    db = get_creative_db(read_only=bool(args.dry_run))
     pol = load_creative_policy()
     summary = {
         "ok": True,

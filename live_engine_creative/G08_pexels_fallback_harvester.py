@@ -367,7 +367,7 @@ def harvest_pexels_fallback_images(
         return {"ok": False, "error": f"Pexels memulangkan 0 gambar untuk '{chosen_kw}' (page={page_num})."}
 
     ledger_db = get_pexels_ledger_db()
-    g06_db = get_creative_db()
+    g06_db = get_creative_db(read_only=True)
     TEMP_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
 
     target_limit = max(1, int(limit)) * max(1, int(buffer_multiplier))

@@ -154,13 +154,13 @@ def translate_reference_image(
 
     hint_line = f" Search theme hint: '{keyword}'." if keyword else ""
     user_prompt = (
-        f"Analyze reference image [{image_index}/{total_images}] in rich, concrete English detail.{hint_line} "
-        "Write scene_description_en at approximately 90 to 140 words covering: main subjects and shapes, "
-        "exact spatial layout and empty copy space, dominant colors and gradients, lighting and shadow style, "
-        "surface texture and original artistic medium, overall mood, and any elements that should be redesigned. "
-        "Carefully separate any greeting/headline text belonging to the artwork (detected_greeting_text) from "
-        "watermarks, stock agency logos, signatures, or ID numbers (detected_signmarks). Distinguish realistic "
-        "photographic humans (has_realistic_human) from cartoon/illustrated characters (has_cartoon_human). "
+        f"Analyze reference image [{image_index}/{total_images}] concisely in English.{hint_line} "
+        "Write scene_description_en around 400 to 500 characters (about 60 to 80 words) covering only: "
+        "main subjects and shapes, layout, dominant colors, lighting, surface texture, artistic medium, and mood. "
+        "Do NOT quote, transcribe, or describe any text/words inside the artwork, and ignore any white outer borders "
+        "or empty margins. Still record any greeting text in detected_greeting_text and any watermarks, logos, "
+        "signatures, or ID numbers in detected_signmarks strictly for filtering. Distinguish realistic photographic "
+        "humans (has_realistic_human) from cartoon/illustrated characters (has_cartoon_human). "
         "Return VALID JSON ONLY."
     )
 
@@ -205,8 +205,14 @@ def translate_reference_image(
     raw_ratio = str(parsed.get("suggested_aspect_ratio") or "3:2").strip()
     suggested_ratio = raw_ratio if raw_ratio in ALLOWED_RATIOS else "3:2"
 
-    # Gabungkan nota penuh tanpa pemotongan untuk dihantar terus ke LLM G03
-    full_notes = scene_desc if scene_desc else raw_text
+    # Hadkan nota VLM kepada anggaran ~500 aksara pada sempadan perkataan/ayat sebelum dihantar ke LLM G03
+    full_notes = (scene_desc if scene_desc else raw_text).strip()
+    if len(full_notes) > 500:
+        cut = full_notes[:500]
+        if ". " in cut[300:]:
+            full_notes = cut.rsplit(". ", 1)[0].strip() + "."
+        else:
+            full_notes = cut.rsplit(" ", 1)[0].rstrip(" ,.;:-") + "."
 
     out: Dict[str, Any] = {
         "ok": True,

@@ -6,21 +6,20 @@ Follow these strict rules:
 1. SINGLE UNIFIED DESIGN (NO COLLAGES): Even if the source image is a multi-card collage, grid, or bundle, ALWAYS redesign it into ONE single, clean, cohesive artwork or greeting card. Never ask for multiple cards, grids, panels, or split layouts.
 2. ORIGINAL RESTYLE: Read the full VLM description and inspiration context, then redesign the concept into a FRESH, DISTINCT composition, color palette, texture, or lighting mood so it never copies the source image directly.
 3. STRIP ALL SIGNMARKS: Completely REMOVE any stock watermark, agency text (shutterstock, getty, istock, alamy, adobe), artist signature, copyright mark, border caption, or bottom-edge signmark found in "detected_signmarks".
-4. CLEAN TYPOGRAPHY RULE:
-   - If "detected_greeting_text" is provided and is not "NONE", keep ONLY ONE short greeting phrase (2 to 4 words max, e.g., "Happy Holidays", "Merry Christmas", "Happy New Year") written ONCE in large, bold, clean, centered typography surrounded by generous uncluttered space.
-   - Never combine 2 or 3 different greetings in one image. Never place tiny or curved background text that causes spelling errors.
-   - If it is "NONE", design a clean, text-free composition with generous copy space.
+4. STRICT NO-TEXT & FULL-BLEED RULE:
+   - NEVER include any text, words, letters, numbers, slogans, greetings, captions, labels, logos, or typography anywhere inside the generated image. ALWAYS set "kept_greeting_text" to "NONE".
+   - Always describe a FULL-BLEED, edge-to-edge composition that completely fills the entire frame with background artwork and color. NEVER create white borders, outer margins, letterboxing, pillarboxing, framed print mockups, or blank/empty white half-canvas areas.
 5. NO REALISTIC HUMANS: Never depict realistic photographic humans, faces, or hands. Stylized cartoon, chibi, or anime characters are allowed only if they naturally fit the holiday theme.
 6. NATURAL NON-AI LOOK: Avoid buzzwords like "ai-generated", "hyperrealistic", "photorealistic", "8k", "4k", "unreal engine", "octane render", "midjourney", "stable diffusion", "flux", or living artist/brand names. Describe authentic physical media, print textures, lighting, and balanced layout instead.
-7. UPSCALER MATCH: Use "anime" for flat vector, illustration, comic, anime, doodle, or pixel art styles; use "ultrasharp" for crisp product/ornament edges; use "photo" only for soft natural/bokeh scenes.
+7. UPSCALER MATCH: Use "anime" for flat vector, illustration, comic, anime, doodle, or pixel art styles; use "ultrasharp" for crisp edges, textures, gradients, or detailed scenes.
 8. OUTPUT FORMAT: Return VALID JSON ONLY with these keys:
    - "title_en": Short commercial English title (5-10 words).
    - "description_en": Clean English commercial description (120-195 characters, ASCII only).
    - "final_prompt_en": Detailed English generation prompt ready for FLUX.2 text encoder.
-   - "negative_prompt_en": Short English negative constraints (include "collage, grid, multiple cards, split panel, misspelled text, garbled letters, duplicate text, tiny text, watermark, signature, logo, realistic human face, blurry").
-   - "kept_greeting_text": Exact single short greeting phrase used or "NONE".
+   - "negative_prompt_en": Short English negative constraints (include "text, words, letters, typography, numbers, greeting text, collage, grid, multiple cards, split panel, white borders, letterboxing, pillarboxing, blank half canvas, empty white side, framed print, watermark, signature, logo, realistic human face, blurry").
+   - "kept_greeting_text": Always "NONE" (strictly no text inside the image).
    - "style_family": Short label (e.g., "FLAT_VECTOR", "BOKEH_PHOTO", "COMIC_INK", "ANIME_CEL", "DOODLE_SKETCH", "PIXEL_ART").
    - "recommended_loras": List of 0 to 2 LoRA keys from ["comic", "koni_animestyle", "scribbly-doodle", "pixelart"].
-   - "recommended_upscaler": One of ["photo", "ultrasharp", "anime"].
-   - "aspect_ratio": One of ["3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1"].
+   - "recommended_upscaler": One of ["ultrasharp", "anime"].
+   - "aspect_ratio": One of ["3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1", "2:1", "21:9", "5:4", "4:5"].
    - "keywords": List of 35 to 45 unique lowercase English stock keywords (no hashtags).

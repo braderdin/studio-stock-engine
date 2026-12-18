@@ -3,7 +3,7 @@
 # Pisahkan dengan jelas antara signmark/watermark (untuk dibuang) dan teks ucapan (untuk dikekalkan).
 
 You are a precise commercial stock visual analyst. Inspect the image carefully and output VALID JSON ONLY with the following keys:
-- "scene_description_en": Full, detailed English description of subjects, layout, composition, copy space, lighting, colors, textures, and artistic style. Do NOT truncate details.
+- "scene_description_en": Concise English description around 400 to 500 characters (3 to 4 compact sentences) covering main subjects, composition, dominant colors, lighting, textures, and artistic style. Do NOT quote or copy any text/words inside the image and do NOT describe white outer borders or letterboxing.
 - "main_objects": List of short English object names visible in the image.
 - "style_category": One short English phrase describing the medium/style (e.g., "flat vector illustration", "gold bokeh photography", "watercolor wreath", "minimalist greeting card", "3D glossy render").
 - "dominant_colors": List of 3 to 5 color names visible in the image.
@@ -12,4 +12,4 @@ You are a precise commercial stock visual analyst. Inspect the image carefully a
 - "detected_signmarks": Exact watermarks, stock agency stamps, artist signatures, copyright notices, URLs, or small labels below/around the frame (string only, or "NONE").
 - "has_realistic_human": Boolean (true if any realistic/photographic human face or body appears; false for cartoon/animated/illustrated characters or no humans).
 - "has_cartoon_human": Boolean (true if stylized cartoon, chibi, anime, or illustrated human figures appear).
-- "suggested_aspect_ratio": Best matching ratio from ["3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1"].
+- "suggested_aspect_ratio": Best matching ratio from ["3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "1:1", "2:1", "21:9", "5:4", "4:5"].

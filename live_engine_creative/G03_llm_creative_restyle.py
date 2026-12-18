@@ -69,7 +69,7 @@ def load_llm_system_prompt(path: Path = LLM_PROMPT_PATH) -> str:
     if not path.exists():
         return (
             "You are a senior commercial stock art director creating original English image prompts. "
-            "Remove all watermarks/signmarks, keep greeting text if provided, avoid realistic humans, "
+            "Remove all watermarks/signmarks, strictly NO text inside the image, full-bleed edge-to-edge composition, avoid realistic humans, "
             "avoid AI buzzwords, and return VALID JSON ONLY."
         )
     lines: List[str] = []
@@ -164,7 +164,7 @@ def restyle_from_vlm_item(
     Teks VLM dihantar penuh tanpa pemotongan.
     """
     pol = load_creative_policy()
-    allowed_ratios = [x.strip() for x in pol.get("ALLOWED_ASPECT_RATIOS", "3:2,2:3,16:9,9:16,4:3,3:4,1:1,2:1,21:9,5:4,4:5,2:1,21:9,5:4,4:5").split(",") if x.strip()]
+    allowed_ratios = [x.strip() for x in pol.get("ALLOWED_ASPECT_RATIOS", "3:2,2:3,16:9,9:16,4:3,3:4,1:1,2:1,21:9,5:4,4:5").split(",") if x.strip()]
     allowed_loras = [x.strip() for x in pol.get("ALLOWED_LORAS", "comic,koni_animestyle,scribbly-doodle,pixelart").split(",") if x.strip()]
     max_loras = max(0, min(2, int(pol.get("MAX_LORAS_PER_IMAGE", "2"))))
 
@@ -233,7 +233,7 @@ def restyle_from_vlm_item(
         "main_objects": vlm_item.get("main_objects") or [],
         "source_style_category": vlm_item.get("style_category") or "",
         "dominant_colors": vlm_item.get("dominant_colors") or [],
-        "detected_greeting_text_TO_KEEP": greeting_in,
+        "text_in_image_policy": "STRICT_NO_TEXT_FULL_BLEED_EDGE_TO_EDGE_ONLY",
         "detected_signmarks_TO_STRIP": signmark_in,
         "suggested_aspect_ratio": suggested_ratio,
         "human_policy_note": human_note,
@@ -248,7 +248,7 @@ def restyle_from_vlm_item(
         "original English commercial stock artwork prompt. "
         "MANDATORY: Choose a clearly DIFFERENT artistic style and medium from source_style_category "
         "(e.g. watercolor, gouache, papercut, risograph, pastel chalk, ink illustration, or 3D clay). "
-        "Do NOT embed any text, letters, words, or typography inside the image — leave clean copy space instead. "
+        "Do NOT embed ANY text, letters, words, numbers, greetings, or typography inside the image. "        "MANDATORY: Full-bleed edge-to-edge composition filling the entire canvas with NO white borders, "        "NO outer margins, NO letterboxing, NO pillarboxing, and NO blank/empty white half-canvas. "
         "Strip every signmark/watermark listed in detected_signmarks_TO_STRIP. "
         "Add rich, related commercial stock keywords matching the theme and visual style. "
         "Return VALID JSON ONLY matching the required schema.\n\n"
@@ -319,12 +319,13 @@ def restyle_from_vlm_item(
     elif not desc_clean.endswith("."):
         desc_clean += "."
 
-    final_prompt = sanitize_prompt_and_text(str(data.get("final_prompt_en") or ""), signmark_in)
+    _strip_extra = signmark_in if (not greeting_in or greeting_in.upper() == "NONE") else f"{signmark_in}, {greeting_in}"
+    final_prompt = sanitize_prompt_and_text(str(data.get("final_prompt_en") or ""), _strip_extra)
     if kept_greeting != "NONE" and kept_greeting.lower() not in final_prompt.lower():
         final_prompt = f"{final_prompt.rstrip('.')}. Features clean readable typography reading '{kept_greeting}'."
 
     neg_prompt = str(data.get("negative_prompt_en") or "").strip()
-    base_neg = "watermark, signature, logo, stock stamp, realistic human face, blurry, distorted text, low quality"
+    base_neg = "text, words, letters, typography, numbers, greeting text, watermark, signature, logo, stock stamp, white borders, letterboxing, pillarboxing, blank half canvas, empty white side, split canvas, framed print, realistic human face, blurry, distorted text, low quality"
     if not neg_prompt:
         neg_prompt = base_neg
     elif "watermark" not in neg_prompt.lower():

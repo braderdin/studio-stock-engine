@@ -35,7 +35,11 @@ if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 from core_mini_engine.F01_hf_mini_space_guard import unload_mini_space_ram
-from G01_ss_www_session_harvester import harvest_reference_images, load_seed_keywords
+from G01_ss_www_session_harvester import (
+    harvest_reference_images,
+    load_seed_keywords,
+    mark_shutterstock_source_status,
+)
 from G08_pexels_fallback_harvester import (
     LEDGER_DB_PATH as G08_LEDGER_DB_PATH,
     harvest_pexels_fallback_images,
@@ -194,6 +198,8 @@ def run_live_creative_pipeline(
                 failed_count += 1
                 if src.get("source_origin") == "pexels":
                     mark_pexels_source_status(src, status="rejected", stage_note="G02_FAILED")
+                elif src.get("source_origin") == "shutterstock":
+                    mark_shutterstock_source_status(src, status="rejected", stage_note="G02_FAILED")
                 log_g07(f"G02 gagal untuk {source_id}: {g02_res.get('error')}")
                 continue
 
@@ -219,6 +225,8 @@ def run_live_creative_pipeline(
                 failed_count += 1
                 if src.get("source_origin") == "pexels":
                     mark_pexels_source_status(src, status="rejected", stage_note="G03_FAILED")
+                elif src.get("source_origin") == "shutterstock":
+                    mark_shutterstock_source_status(src, status="rejected", stage_note="G03_FAILED")
                 log_g07(f"G03 gagal untuk {source_id}: {g03_res.get('error')}")
                 continue
 
@@ -230,6 +238,8 @@ def run_live_creative_pipeline(
                 failed_count += 1
                 if src.get("source_origin") == "pexels":
                     mark_pexels_source_status(src, status="rejected", stage_note="G04_FAILED")
+                elif src.get("source_origin") == "shutterstock":
+                    mark_shutterstock_source_status(src, status="rejected", stage_note="G04_FAILED")
                 log_g07(f"G04 gagal untuk {source_id}: {g04_res.get('error')}")
                 continue
 
@@ -245,6 +255,8 @@ def run_live_creative_pipeline(
                 failed_count += 1
                 if src.get("source_origin") == "pexels":
                     mark_pexels_source_status(src, status="rejected", stage_note="G05_FAILED")
+                elif src.get("source_origin") == "shutterstock":
+                    mark_shutterstock_source_status(src, status="rejected", stage_note="G05_FAILED")
                 log_g07(f"G05 gagal untuk {g04_res.get('asset_id')}: {g05_res.get('error')}")
                 continue
 
@@ -342,6 +354,8 @@ def run_live_creative_pipeline(
             )
             if src.get("source_origin") == "pexels":
                 mark_pexels_source_status(src, status="used", stage_note="G05_COMPLETED")
+            elif src.get("source_origin") == "shutterstock":
+                mark_shutterstock_source_status(src, status="used", stage_note="G05_COMPLETED")
             _g07_ok_count += 1
 
         status = "SUCCESS" if completed_assets and failed_count == 0 else (

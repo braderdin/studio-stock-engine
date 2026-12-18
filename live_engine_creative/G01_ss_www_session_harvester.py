@@ -24,6 +24,7 @@ import json
 import os
 import random
 import re
+import sqlite3
 import sys
 import time
 import urllib.parse
@@ -56,6 +57,8 @@ KEYWORDS_PATH = ENGINE_DIR / "prompts" / "G01_seed_keywords.txt"
 STATE_PATH = PROJECT_ROOT / "temp" / "g01_ss_www_state.json"
 TEMP_SOURCES_DIR = PROJECT_ROOT / "temp" / "g01_sources"
 DEFAULT_G01_JSON = PROJECT_ROOT / "temp" / "g01_harvested_sources.json"
+SS_LEDGER_DB_PATH = DATA_CREATIVE_DIR / "G01_ss_redis_ledger.db"
+DEFAULT_TTL_DAYS = 365
 
 console = Console()
 
@@ -326,6 +329,222 @@ def capture_www_session_interactive(min_wait_sec: int = 60, max_wait_sec: int = 
                 pass
 
 
+# [PENANDA FUNGSI: G01_02B_LEDGER_SHUTTERSTOCK_REDIS_365D]
+def _now_utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _get_redis_prefix() -> str:
+    pol = load_creative_policy()
+    return pol.get("REDIS_KEY_PREFIX", "sse:g_creative:")
+
+
+def _get_ttl_days() -> int:
+    pol = load_creative_policy()
+    try:
+        return max(1, int(pol.get("REDIS_DEDUP_TTL_DAYS", str(DEFAULT_TTL_DAYS))))
+    except Exception:
+        return DEFAULT_TTL_DAYS
+
+
+def _get_redis_manager() -> Any:
+    a01 = importlib.import_module("core.A01_redis_shard_manager")
+    return a01.get_redis_manager()
+
+
+def _extract_shutterstock_id(item_url: str, img_url: str) -> str:
+    for candidate in (str(item_url or ""), str(img_url or "")):
+        m = re.search(r"-(\d{6,12})(?:\.[a-z0-9]+)?(?:\?|$|/)", candidate, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+        m2 = re.search(r"/(\d{6,12})(?:\?|$|/)", candidate)
+        if m2:
+            return m2.group(1)
+    return ""
+
+
+class ShutterstockRedisLedgerDB:
+    """SQLite ringkas khas sumber Shutterstock di data/G_creative/G01_ss_redis_ledger.db."""
+
+    def __init__(self, db_path: Path = SS_LEDGER_DB_PATH) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._ensure_schema()
+
+    def _ensure_schema(self) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ss_redis_ledger (
+                source_hash TEXT PRIMARY KEY,
+                ss_item_id TEXT DEFAULT '',
+                keyword TEXT DEFAULT '',
+                source_url TEXT DEFAULT '',
+                status TEXT NOT NULL,
+                stage_note TEXT DEFAULT '',
+                redis_key TEXT NOT NULL,
+                redis_account_index INTEGER DEFAULT 0,
+                redis_account_alias TEXT DEFAULT '',
+                redis_shard_label TEXT DEFAULT '',
+                ttl_days INTEGER DEFAULT 365,
+                updated_at_utc TEXT NOT NULL
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+
+    def get_entry(self, source_hash: str) -> Optional[Dict[str, Any]]:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM ss_redis_ledger WHERE source_hash = ? LIMIT 1",
+            (str(source_hash or "").strip().lower(),),
+        ).fetchone()
+        conn.close()
+        return dict(row) if row else None
+
+    def upsert_entry(self, row: Dict[str, Any]) -> None:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO ss_redis_ledger (
+                source_hash, ss_item_id, keyword, source_url,
+                status, stage_note, redis_key, redis_account_index,
+                redis_account_alias, redis_shard_label, ttl_days, updated_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(row["source_hash"]).strip().lower(),
+                str(row.get("ss_item_id", "")),
+                str(row.get("keyword", "")),
+                str(row.get("source_url", "")),
+                str(row.get("status", "used")),
+                str(row.get("stage_note", "")),
+                str(row["redis_key"]),
+                int(row.get("redis_account_index") or 0),
+                str(row.get("redis_account_alias", "")),
+                str(row.get("redis_shard_label", "")),
+                int(row.get("ttl_days") or DEFAULT_TTL_DAYS),
+                str(row.get("updated_at_utc") or _now_utc_iso()),
+            ),
+        )
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        conn.close()
+
+    def count_entries(self) -> Dict[str, int]:
+        conn = sqlite3.connect(str(self.db_path))
+        total = int(conn.execute("SELECT COUNT(*) FROM ss_redis_ledger").fetchone()[0])
+        used = int(conn.execute("SELECT COUNT(*) FROM ss_redis_ledger WHERE status = 'used'").fetchone()[0])
+        rejected = int(conn.execute("SELECT COUNT(*) FROM ss_redis_ledger WHERE status = 'rejected'").fetchone()[0])
+        conn.close()
+        return {"total": total, "used": used, "rejected": rejected}
+
+
+def get_ss_ledger_db() -> ShutterstockRedisLedgerDB:
+    return ShutterstockRedisLedgerDB()
+
+
+def is_ss_source_locked(
+    source_hash: str,
+    *,
+    ledger_db: Optional[ShutterstockRedisLedgerDB] = None,
+    verify_redis_account: bool = True,
+) -> bool:
+    h = str(source_hash or "").strip().lower()
+    if not h:
+        return False
+
+    ldb = ledger_db or get_ss_ledger_db()
+    entry = ldb.get_entry(h)
+    if entry:
+        if not verify_redis_account:
+            return True
+        idx = int(entry.get("redis_account_index") or 0)
+        r_key = str(entry.get("redis_key") or f"{_get_redis_prefix()}src:{h}")
+        if idx > 0:
+            try:
+                res = _get_redis_manager().exists_key(key=r_key, force_index=idx)
+                if res.get("ok"):
+                    return int(res.get("data") or 0) > 0
+            except Exception:
+                pass
+        return True
+
+    try:
+        r_key = f"{_get_redis_prefix()}src:{h}"
+        res = _get_redis_manager().exists_key(key=r_key)
+        return bool(res.get("ok") and int(res.get("data") or 0) > 0)
+    except Exception:
+        return False
+
+
+def mark_shutterstock_source_status(
+    source_meta: Dict[str, Any],
+    *,
+    status: str,
+    stage_note: str = "",
+    ttl_days: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Mengunci ID/hash sumber Shutterstock di Redis (TTL lalai 365 hari) & rekod ke G01_ss_redis_ledger.db."""
+    src_hash = str(source_meta.get("source_hash") or "").strip().lower()
+    if not src_hash:
+        return {"ok": False, "error": "source_hash kosong."}
+
+    days = int(ttl_days if ttl_days is not None else _get_ttl_days())
+    ttl_sec = max(86400, days * 86400)
+    redis_key = f"{_get_redis_prefix()}src:{src_hash}"
+    payload = {
+        "origin": "shutterstock",
+        "id": str(source_meta.get("ss_item_id") or source_meta.get("source_id") or ""),
+        "status": status,
+        "stage": stage_note,
+        "kw": str(source_meta.get("keyword") or "")[:60],
+        "at": _now_utc_iso(),
+    }
+
+    r_res = _get_redis_manager().set_value(
+        key=redis_key,
+        value=payload,
+        ttl_seconds=ttl_sec,
+    )
+    acc_idx = int(r_res.get("account_index") or 0)
+    acc_alias = str(r_res.get("account_alias") or "")
+    shard_label = str(r_res.get("shard_label") or acc_alias)
+
+    get_ss_ledger_db().upsert_entry({
+        "source_hash": src_hash,
+        "ss_item_id": source_meta.get("ss_item_id", ""),
+        "keyword": source_meta.get("keyword", ""),
+        "source_url": source_meta.get("source_url", ""),
+        "status": status,
+        "stage_note": stage_note,
+        "redis_key": redis_key,
+        "redis_account_index": acc_idx,
+        "redis_account_alias": acc_alias,
+        "redis_shard_label": shard_label,
+        "ttl_days": days,
+        "updated_at_utc": _now_utc_iso(),
+    })
+
+    log_g01(
+        f"Kunci [{status.upper()}] {src_hash[:8]} ({stage_note or '-'}) -> "
+        f"{acc_alias or 'unknown'} (TTL {days} hari)"
+    )
+    return {
+        "ok": bool(r_res.get("ok")),
+        "redis_key": redis_key,
+        "redis_account_index": acc_idx,
+        "redis_account_alias": acc_alias,
+        "redis_shard_label": shard_label,
+        "ttl_days": days,
+        "error": r_res.get("error"),
+    }
+
+
 # [PENANDA FUNGSI: G01_03_PENUAIAN_IMEJ_RUJUKAN]
 def _upgrade_shutterstock_preview_url(url: str) -> List[str]:
     """Cuba naik taraf URL thumbnail kecil kepada varian resolusi lebih tinggi dahulu."""
@@ -370,15 +589,24 @@ def harvest_reference_images(
     save_json_path: Path = DEFAULT_G01_JSON,
 ) -> Dict[str, Any]:
     """
-    Menuai senarai imej rujukan dari halaman carian `https://www.shutterstock.com/search/<slug>`
-    dan memuat turun pratonton ke `temp/g01_sources/` tanpa mengulang sumber sedia ada.
+    Menuai imej rujukan daripada `https://www.shutterstock.com/search/<slug>`.
+    Jika `--keyword` kosong dan `limit=N`, `N` kata kunci berbeza akan dipilih
+    supaya setiap gambar datang daripada tema unik.
     """
-    keywords = [keyword.strip()] if keyword and keyword.strip() else load_seed_keywords()
-    if not keywords:
+    all_keywords = load_seed_keywords()
+    if not keyword and not all_keywords:
         return {"ok": False, "error": "Tiada kata kunci ditemui."}
 
-    chosen_kw = keyword.strip() if keyword and keyword.strip() else random.choice(keywords)
-    search_url = keyword_to_search_url(chosen_kw)
+    req_limit = max(1, int(limit))
+    per_kw_cap = max(1, int(buffer_multiplier))
+    if keyword and keyword.strip():
+        selected_keywords = [keyword.strip()]
+        target_total = req_limit * per_kw_cap
+    else:
+        pool = list(dict.fromkeys(all_keywords))
+        random.shuffle(pool)
+        selected_keywords = pool[: min(req_limit, len(pool))]
+        target_total = len(selected_keywords) * per_kw_cap
 
     if headless is None:
         headless = True
@@ -393,16 +621,21 @@ def harvest_reference_images(
             ),
         }
 
-    db = get_creative_db()
-    cloud = get_creative_cloud_store()
+    db = get_creative_db(read_only=True)
+    ss_ledger_db = get_ss_ledger_db()
     TEMP_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
 
     CamoufoxCls = _get_camoufox()
     ua_saved = str(state_dict.get("user_agent") or "")
     harvested: List[Dict[str, Any]] = []
+    seen_hashes_run: set[str] = set()
+    search_urls_used: List[str] = []
 
     t_g01 = time.perf_counter()
-    log_g01(f"Menuai rujukan [{chosen_kw}] -> {search_url} (limit={limit}, headless={headless})")
+    log_g01(
+        f"Menuai rujukan [{len(selected_keywords)} kata kunci unik] "
+        f"(limit={req_limit}, cap_per_kw={per_kw_cap}, headless={headless})"
+    )
     with CamoufoxCls(headless=headless, geoip=True, i_know_what_im_doing=True) as browser:
         context = browser.new_context(
             viewport={"width": 1366, "height": 768},
@@ -414,105 +647,115 @@ def harvest_reference_images(
         page.set_default_timeout(45000)
 
         try:
-            page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
-            _human_delay(3.5, 5.5)
-            resolve_cloudflare_turnstile(page)
-
-            try:
-                page.wait_for_selector(
-                    'img[src*="shutterstock.com/image-"], img[data-src*="shutterstock.com/image-"], img[srcset*="shutterstock.com/image-"]',
-                    timeout=15000,
-                )
-            except Exception:
-                pass
-
-            # Tatal sedikit supaya imej lazy-load dimuatkan
-            for _ in range(4):
-                page.mouse.wheel(0, 800)
-                _human_delay(1.0, 1.8)
-
-            raw_items: List[Dict[str, str]] = page.evaluate(
-                """() => {
-                    const out = [];
-                    const seen = new Set();
-                    const imgs = Array.from(document.querySelectorAll('img'));
-                    for (const img of imgs) {
-                        const srcset = (img.getAttribute('srcset') || '').trim();
-                        const srcsetFirst = srcset ? srcset.split(',')[0].trim().split(' ')[0].trim() : '';
-                        const src = (
-                            img.currentSrc ||
-                            img.getAttribute('src') ||
-                            img.getAttribute('data-src') ||
-                            srcsetFirst ||
-                            ''
-                        ).trim();
-                        if (!src || !src.includes('shutterstock.com/image-') || seen.has(src)) continue;
-                        seen.add(src);
-                        const alt = (img.getAttribute('alt') || '').trim();
-                        const linkEl = img.closest('a');
-                        const href = linkEl ? (linkEl.href || '') : '';
-                        out.push({ img_url: src, alt: alt, item_url: href });
-                    }
-                    return out;
-                }"""
-            )
-
-            log_g01(f"Dikesan {len(raw_items)} calon imej pada halaman carian.")
-            if not raw_items:
-                try:
-                    cur_url = page.url
-                    cur_title = page.title()
-                    total_imgs = page.evaluate("() => document.querySelectorAll('img').length")
-                    body_snip = page.evaluate("() => (document.body?.innerText || '').slice(0, 300)")
-                    log_g01(f"DEBUG URL={cur_url} | TITLE={cur_title!r} | total_<img>={total_imgs}")
-                    log_g01(f"DEBUG BODY_SNIP={body_snip!r}")
-                    dbg_png = PROJECT_ROOT / "temp" / "g01_debug_empty.png"
-                    dbg_html = PROJECT_ROOT / "temp" / "g01_debug_empty.html"
-                    page.screenshot(path=str(dbg_png), full_page=False)
-                    dbg_html.write_text(page.content()[:200000], encoding="utf-8")
-                    log_g01(f"DEBUG disimpan: {dbg_png.name} & {dbg_html.name}")
-                except Exception as dbg_exc:
-                    log_g01(f"DEBUG gagal disimpan: {dbg_exc}")
-            target_limit = max(1, int(limit)) * max(1, int(buffer_multiplier))
-            for item in raw_items:
-                if len(harvested) >= target_limit:
+            for kw_idx, chosen_kw in enumerate(selected_keywords, start=1):
+                if len(harvested) >= target_total:
                     break
-                img_url = str(item.get("img_url") or "").strip()
-                item_url = str(item.get("item_url") or search_url).strip()
-                if not img_url:
-                    continue
+                if kw_idx > 1:
+                    _human_delay(3.0, 6.0)
 
-                src_hash = hashlib.sha256(img_url.encode("utf-8")).hexdigest()[:24]
-                if db.source_hash_exists(src_hash) or cloud.check_redis_exists(f"src:{src_hash}"):
-                    continue
+                search_url = keyword_to_search_url(chosen_kw)
+                search_urls_used.append(search_url)
+                log_g01(f"[{kw_idx}/{len(selected_keywords)}] Tema '{chosen_kw}' -> {search_url}")
 
-                source_id = f"gsrc_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{src_hash[:8]}"
-                local_file = TEMP_SOURCES_DIR / f"{source_id}.jpg"
-                if not _download_preview_image(img_url, local_file, user_agent=ua_saved):
-                    continue
+                page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
+                _human_delay(3.5, 5.5)
+                if "resolve_cloudflare_turnstile" in globals():
+                    resolve_cloudflare_turnstile(page)
 
-                r_save = cloud.save_compact_redis(
-                    f"src:{src_hash}",
-                    {"id": source_id, "kw": chosen_kw, "url": item_url[:180]},
+                try:
+                    page.wait_for_selector(
+                        'img[src*="shutterstock.com/image-"], img[data-src*="shutterstock.com/image-"], img[srcset*="shutterstock.com/image-"]',
+                        timeout=15000,
+                    )
+                except Exception:
+                    pass
+
+                for _ in range(3):
+                    page.mouse.wheel(0, 800)
+                    _human_delay(0.8, 1.5)
+
+                raw_items: List[Dict[str, str]] = page.evaluate(
+                    """() => {
+                        const out = [];
+                        const seen = new Set();
+                        const imgs = Array.from(document.querySelectorAll('img'));
+                        for (const img of imgs) {
+                            const srcset = (img.getAttribute('srcset') || '').trim();
+                            const srcsetFirst = srcset ? srcset.split(',')[0].trim().split(' ')[0].trim() : '';
+                            const src = (
+                                img.currentSrc ||
+                                img.getAttribute('src') ||
+                                img.getAttribute('data-src') ||
+                                srcsetFirst ||
+                                ''
+                            ).trim();
+                            if (!src || !src.includes('shutterstock.com/image-') || seen.has(src)) continue;
+                            seen.add(src);
+                            const alt = (img.getAttribute('alt') || '').trim();
+                            const linkEl = img.closest('a');
+                            const href = linkEl ? (linkEl.href || '') : '';
+                            out.push({ img_url: src, alt: alt, item_url: href });
+                        }
+                        return out;
+                    }"""
                 )
-                harvested.append({
-                    "source_id": source_id,
-                    "source_origin": "shutterstock",
-                    "keyword": chosen_kw,
-                    "source_url": item_url,
-                    "preview_image_url": img_url,
-                    "local_image_path": str(local_file),
-                    "source_alt": str(item.get("alt") or ""),
-                    "source_hash": src_hash,
-                    "redis_dedup_key": r_save.get("key", ""),
-                    "redis_account_used": r_save.get("redis_account_used", ""),
-                    "harvested_at_utc": datetime.now(timezone.utc).isoformat(),
-                })
+
+                log_g01(f"  Dikesan {len(raw_items)} calon imej untuk '{chosen_kw}'.")
+                if not raw_items and kw_idx == 1:
+                    try:
+                        dbg_png = PROJECT_ROOT / "temp" / "g01_debug_empty.png"
+                        dbg_html = PROJECT_ROOT / "temp" / "g01_debug_empty.html"
+                        page.screenshot(path=str(dbg_png), full_page=False)
+                        dbg_html.write_text(page.content()[:200000], encoding="utf-8")
+                        log_g01(f"  DEBUG disimpan: {dbg_png.name} & {dbg_html.name}")
+                    except Exception as dbg_exc:
+                        log_g01(f"  DEBUG gagal disimpan: {dbg_exc}")
+
+                kw_cap = target_total if (keyword and keyword.strip()) else per_kw_cap
+                kw_taken = 0
+                for item in raw_items:
+                    if kw_taken >= kw_cap or len(harvested) >= target_total:
+                        break
+                    img_url = str(item.get("img_url") or "").strip()
+                    item_url = str(item.get("item_url") or search_url).strip()
+                    if not img_url:
+                        continue
+
+                    ss_item_id = _extract_shutterstock_id(item_url, img_url)
+                    hash_seed = f"shutterstock:{ss_item_id}" if ss_item_id else img_url
+                    src_hash = hashlib.sha256(hash_seed.encode("utf-8")).hexdigest()[:24]
+                    if src_hash in seen_hashes_run:
+                        continue
+                    if db.source_hash_exists(src_hash) or is_ss_source_locked(src_hash, ledger_db=ss_ledger_db):
+                        continue
+
+                    source_id = f"gsrc_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{src_hash[:8]}"
+                    local_file = TEMP_SOURCES_DIR / f"{source_id}.jpg"
+                    if not _download_preview_image(img_url, local_file, user_agent=ua_saved):
+                        continue
+
+                    seen_hashes_run.add(src_hash)
+                    kw_taken += 1
+                    # PENTING: Jangan kunci Redis di sini. Kunci 365 hari dibuat di G07 selepas used/rejected.
+                    harvested.append({
+                        "source_id": source_id,
+                        "source_origin": "shutterstock",
+                        "ss_item_id": ss_item_id,
+                        "keyword": chosen_kw,
+                        "source_url": item_url,
+                        "preview_image_url": img_url,
+                        "local_image_path": str(local_file),
+                        "source_alt": str(item.get("alt") or ""),
+                        "source_hash": src_hash,
+                        "redis_dedup_key": "",
+                        "redis_account_used": "",
+                        "harvested_at_utc": _now_utc_iso(),
+                    })
 
             # Kemas kini kuki terkini (sliding session) HANYA jika berjaya tuai >= 1 imej
             if harvested:
                 refreshed = context.storage_state()
-                refreshed["captured_at_utc"] = datetime.now(timezone.utc).isoformat()
+                refreshed["captured_at_utc"] = _now_utc_iso()
                 refreshed["user_agent"] = ua_saved
                 refreshed["site"] = "https://www.shutterstock.com/"
                 save_www_session_to_redis(refreshed)
@@ -529,14 +772,17 @@ def harvest_reference_images(
     result = {
         "ok": True,
         "module": "G01_ss_www_session_harvester",
-        "keyword": chosen_kw,
-        "search_url": search_url,
+        "keyword": selected_keywords[0] if len(selected_keywords) == 1 else f"MULTI_KW({len(selected_keywords)})",
+        "keywords_used": selected_keywords,
+        "search_url": search_urls_used[0] if search_urls_used else "",
+        "search_urls_used": search_urls_used,
         "harvested_count": len(harvested),
+        "ss_ledger_db_path": str(SS_LEDGER_DB_PATH),
         "items": harvested,
     }
     save_json_path.parent.mkdir(parents=True, exist_ok=True)
     save_json_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    log_g01(f"Selesai menuai {len(harvested)} imej rujukan -> {save_json_path.name} ({time.perf_counter() - t_g01:.2f}s)")
+    log_g01(f"Selesai menuai {len(harvested)} imej rujukan daripada {len(selected_keywords)} kata kunci -> {save_json_path.name} ({time.perf_counter() - t_g01:.2f}s)")
     return result
 
 
@@ -564,6 +810,8 @@ if __name__ == "__main__":
             "local_state_exists": STATE_PATH.exists(),
             "temp_sources_dir": str(TEMP_SOURCES_DIR),
             "seed_keywords_count": len(kws),
+            "ss_ledger_db_path": str(SS_LEDGER_DB_PATH),
+            "ss_ledger_counts": get_ss_ledger_db().count_entries(),
             "sample_search_urls": [keyword_to_search_url(k) for k in kws[:5]],
         }
         print(json.dumps(summary, indent=2, ensure_ascii=False))

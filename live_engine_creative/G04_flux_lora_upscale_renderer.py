@@ -239,7 +239,10 @@ def render_and_upscale_item(
             "aspect_ratio": ratio,
             "base_dims": f"{bw}x{bh}",
             "expected_4x_dims": f"{bw * 4}x{bh * 4}",
-            "lora_used": lora_label,
+            "render_mode": str(g03_item.get("render_mode") or "T2I").strip().upper(),
+            "render_mode": render_mode,
+        "i2i_strength": round(i2i_strength, 2),
+        "lora_used": lora_label,
             "upscaler_alias": upscaler_alias,
             "upscaler_model": UPSCALER_MODEL_MAP[upscaler_alias],
             "base_png_path": str(base_png),
@@ -271,6 +274,21 @@ def render_and_upscale_item(
         _flux_kwargs["width"] = int(_r_cfg["flux_w"])
         _flux_kwargs["height"] = int(_r_cfg["flux_h"])
         log_g04(f"[{asset_id}] Guna base kompak FLUX: {_r_cfg['flux_w']}x{_r_cfg['flux_h']} ({ratio})")
+
+    render_mode = str(g03_item.get("render_mode") or "T2I").strip().upper()
+    init_img_str = str(g03_item.get("init_image_path") or "").strip()
+    i2i_strength = 0.0
+    if render_mode == "I2I" and init_img_str and Path(init_img_str).exists() and "init_image_path" in _sig_params:
+        try:
+            i2i_strength = max(0.55, min(0.80, float(g03_item.get("i2i_strength") or 0.68)))
+        except Exception:
+            i2i_strength = 0.68
+        _flux_kwargs["init_image_path"] = init_img_str
+        _flux_kwargs["strength"] = i2i_strength
+        log_g04(f"[{asset_id}] Mod I2I aktif (strength={i2i_strength:.2f}, ref={Path(init_img_str).name})")
+    else:
+        render_mode = "T2I"
+
     gen_res = flux.generate_image(**_flux_kwargs)
     if not gen_res.get("ok"):
         return {

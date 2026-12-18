@@ -40,6 +40,8 @@ from core_mini_engine.F02_hf_qwen35_llm_engine import get_mini_llm_engine
 from G06_creative_db_vector_store import get_creative_cloud_store, load_creative_policy
 
 LLM_PROMPT_PATH = ENGINE_DIR / "prompts" / "G03_llm_restyle_system.txt"
+LLM_I2I_PROMPT_PATH = ENGINE_DIR / "prompts" / "G03_llm_restyle_i2i_system.txt"
+DEFAULT_I2I_STRENGTH = 0.68
 DEFAULT_G02_JSON = PROJECT_ROOT / "temp" / "g02_vlm_translated.json"
 DEFAULT_G03_JSON = PROJECT_ROOT / "temp" / "g03_restyled_prompts.json"
 
@@ -178,7 +180,12 @@ def restyle_from_vlm_item(
     if suggested_ratio not in allowed_ratios:
         suggested_ratio = "3:2"
 
-    sys_prompt = load_llm_system_prompt()
+    raw_mode = str(vlm_item.get("render_mode") or "T2I").strip().upper()
+    is_i2i = (raw_mode == "I2I") and bool(greeting_in and greeting_in.upper() != "NONE")
+    render_mode = "I2I" if is_i2i else "T2I"
+    init_image_path = str(vlm_item.get("local_image_path") or "").strip() if is_i2i else ""
+
+    sys_prompt = load_llm_system_prompt(LLM_I2I_PROMPT_PATH if is_i2i else LLM_PROMPT_PATH)
 
     if dry_run:
         return {
@@ -233,7 +240,9 @@ def restyle_from_vlm_item(
         "main_objects": vlm_item.get("main_objects") or [],
         "source_style_category": vlm_item.get("style_category") or "",
         "dominant_colors": vlm_item.get("dominant_colors") or [],
-        "text_in_image_policy": "STRICT_NO_TEXT_FULL_BLEED_EDGE_TO_EDGE_ONLY",
+        "render_mode": render_mode,
+        "text_in_image_policy": ("KEEP_ONE_SHORT_GREETING_I2I_RESTYLE" if is_i2i else "STRICT_NO_TEXT_FULL_BLEED_EDGE_TO_EDGE_ONLY"),
+        "detected_greeting_text_TO_KEEP": (greeting_in if is_i2i else "NONE"),
         "detected_signmarks_TO_STRIP": signmark_in,
         "suggested_aspect_ratio": suggested_ratio,
         "human_policy_note": human_note,
@@ -243,17 +252,32 @@ def restyle_from_vlm_item(
         "allowed_aspect_ratios": allowed_ratios,
     }
 
-    user_prompt = (
-        "Use vlm_full_description_untruncated freely as creative inspiration to craft a FRESH, "
-        "original English commercial stock artwork prompt. "
-        "MANDATORY: Choose a clearly DIFFERENT artistic style and medium from source_style_category "
-        "(e.g. watercolor, gouache, papercut, risograph, pastel chalk, ink illustration, or 3D clay). "
-        "Do NOT embed ANY text, letters, words, numbers, greetings, or typography inside the image. "        "MANDATORY: Full-bleed edge-to-edge composition filling the entire canvas with NO white borders, "        "NO outer margins, NO letterboxing, NO pillarboxing, and NO blank/empty white half-canvas. "
-        "Strip every signmark/watermark listed in detected_signmarks_TO_STRIP. "
-        "Add rich, related commercial stock keywords matching the theme and visual style. "
-        "Return VALID JSON ONLY matching the required schema.\n\n"
-        f"{json.dumps(user_payload, ensure_ascii=False, indent=2)}"
-    )
+    if is_i2i:
+        user_prompt = (
+            "This is an I2I RESTYLE task. Use the reference composition only for short greeting placement, "
+            "but DRASTICALLY transform the artistic medium, color palette, lighting, background textures, "
+            "and decorative elements so the final artwork looks unmistakably fresh and different. "
+            "Keep ONLY ONE short greeting phrase (2 to 4 words) from detected_greeting_text_TO_KEEP in crisp, "
+            "clean lettering. Strip every signmark/watermark listed in detected_signmarks_TO_STRIP. "
+            "MANDATORY: Full-bleed edge-to-edge composition with NO white borders, NO letterboxing, "
+            "NO pillarboxing, and NO blank half-canvas. Recommend i2i_strength between 0.62 and 0.75. "
+            "Return VALID JSON ONLY matching the required schema.\n\n"
+            f"{json.dumps(user_payload, ensure_ascii=False, indent=2)}"
+        )
+    else:
+        user_prompt = (
+            "Use vlm_full_description_untruncated freely as creative inspiration to craft a FRESH, "
+            "original English commercial stock artwork prompt. "
+            "MANDATORY: Choose a clearly DIFFERENT artistic style and medium from source_style_category "
+            "(e.g. watercolor, gouache, papercut, risograph, pastel chalk, ink illustration, or 3D clay). "
+            "Do NOT embed ANY text, letters, words, numbers, greetings, or typography inside the image. "
+            "MANDATORY: Full-bleed edge-to-edge composition filling the entire canvas with NO white borders, "
+            "NO outer margins, NO letterboxing, NO pillarboxing, and NO blank/empty white half-canvas. "
+            "Strip every signmark/watermark listed in detected_signmarks_TO_STRIP. "
+            "Add rich, related commercial stock keywords matching the theme and visual style. "
+            "Return VALID JSON ONLY matching the required schema.\n\n"
+            f"{json.dumps(user_payload, ensure_ascii=False, indent=2)}"
+        )
 
     log_g03(f"Mengolah prom untuk [{source_id}] tema='{keyword}' (greeting='{greeting_in}' | vector_hints={len(vector_hints)})...")
     t0 = time.perf_counter()
@@ -311,7 +335,17 @@ def restyle_from_vlm_item(
     raw_ratio = str(data.get("aspect_ratio") or suggested_ratio).strip()
     ratio = raw_ratio if raw_ratio in allowed_ratios else suggested_ratio
 
-    kept_greeting = "NONE"  # Imej bebas teks terbenam (utamakan copy space bersih)
+    if is_i2i:
+        raw_kept = sanitize_prompt_and_text(str(data.get("kept_greeting_text") or greeting_in), signmark_in)
+        kept_words = raw_kept.split()
+        kept_greeting = " ".join(kept_words[:4]) if kept_words else "NONE"
+        try:
+            i2i_strength = max(0.62, min(0.75, float(data.get("i2i_strength") or DEFAULT_I2I_STRENGTH)))
+        except Exception:
+            i2i_strength = DEFAULT_I2I_STRENGTH
+    else:
+        kept_greeting = "NONE"  # Imej bebas teks terbenam (utamakan copy space bersih)
+        i2i_strength = 0.0
     title_clean = sanitize_prompt_and_text(str(data.get("title_en") or f"Festive {keyword.title()} Design"), signmark_in)[:75]
     desc_clean = sanitize_prompt_and_text(str(data.get("description_en") or f"Original festive {keyword} illustration with clean layout and rich colors."), signmark_in)
     if len(desc_clean) > 198:
@@ -319,13 +353,24 @@ def restyle_from_vlm_item(
     elif not desc_clean.endswith("."):
         desc_clean += "."
 
-    _strip_extra = signmark_in if (not greeting_in or greeting_in.upper() == "NONE") else f"{signmark_in}, {greeting_in}"
+    _strip_extra = signmark_in if (is_i2i or not greeting_in or greeting_in.upper() == "NONE") else f"{signmark_in}, {greeting_in}"
     final_prompt = sanitize_prompt_and_text(str(data.get("final_prompt_en") or ""), _strip_extra)
     if kept_greeting != "NONE" and kept_greeting.lower() not in final_prompt.lower():
         final_prompt = f"{final_prompt.rstrip('.')}. Features clean readable typography reading '{kept_greeting}'."
 
     neg_prompt = str(data.get("negative_prompt_en") or "").strip()
-    base_neg = "text, words, letters, typography, numbers, greeting text, watermark, signature, logo, stock stamp, white borders, letterboxing, pillarboxing, blank half canvas, empty white side, split canvas, framed print, realistic human face, blurry, distorted text, low quality"
+    if is_i2i:
+        base_neg = (
+            "misspelled text, garbled letters, duplicate text, tiny text, watermark, diagonal watermark, "
+            "signature, logo, stock stamp, white borders, letterboxing, pillarboxing, blank half canvas, "
+            "empty white side, split canvas, framed print, realistic human face, blurry, low quality"
+        )
+    else:
+        base_neg = (
+            "text, words, letters, typography, numbers, greeting text, watermark, signature, logo, "
+            "stock stamp, white borders, letterboxing, pillarboxing, blank half canvas, empty white side, "
+            "split canvas, framed print, realistic human face, blurry, distorted text, low quality"
+        )
     if not neg_prompt:
         neg_prompt = base_neg
     elif "watermark" not in neg_prompt.lower():
@@ -342,6 +387,9 @@ def restyle_from_vlm_item(
         "source_hash": str(vlm_item.get("source_hash") or ""),
         "vlm_full_notes": vlm_full,
         "stripped_signmark": signmark_in,
+        "render_mode": render_mode,
+        "init_image_path": init_image_path,
+        "i2i_strength": round(i2i_strength, 2),
         "kept_greeting_text": kept_greeting,
         "has_realistic_human_source": has_real_human,
         "title_en": title_clean,
@@ -360,7 +408,7 @@ def restyle_from_vlm_item(
         "error": None,
     }
     log_g03(
-        f"Selesai [{source_id}] ({elapsed}s | ratio={ratio} | loras={clean_loras} | "
+        f"Selesai [{source_id}] ({elapsed}s | mode={render_mode} | ratio={ratio} | loras={clean_loras} | "
         f"upscaler={raw_upscaler} | kw={len(keywords)})"
     )
     return out

@@ -140,6 +140,7 @@ def translate_reference_image(
             "detected_signmarks": "NONE",
             "has_realistic_human": False,
             "has_cartoon_human": False,
+            "render_mode": "T2I",
             "suggested_aspect_ratio": "3:2",
         }
 
@@ -204,6 +205,7 @@ def translate_reference_image(
     has_cartoon_human = bool(parsed.get("has_cartoon_human", False))
     raw_ratio = str(parsed.get("suggested_aspect_ratio") or "3:2").strip()
     suggested_ratio = raw_ratio if raw_ratio in ALLOWED_RATIOS else "3:2"
+    render_mode = "I2I" if (greeting_txt and greeting_txt.upper() != "NONE") else "T2I"
 
     # Hadkan nota VLM kepada anggaran ~500 aksara pada sempadan perkataan/ayat sebelum dihantar ke LLM G03
     full_notes = (scene_desc if scene_desc else raw_text).strip()
@@ -235,6 +237,7 @@ def translate_reference_image(
         "detected_signmarks": signmarks_txt,
         "has_realistic_human": has_real_human,
         "has_cartoon_human": has_cartoon_human,
+        "render_mode": render_mode,
         "suggested_aspect_ratio": suggested_ratio,
         "word_count": len(full_notes.split()),
         "elapsed_sec": elapsed,
@@ -242,7 +245,7 @@ def translate_reference_image(
     }
     log_g02(
         f"Selesai {src_p.name} ({elapsed}s | {out['word_count']} patah perkataan | "
-        f"greeting='{greeting_txt}' | signmark='{signmarks_txt}' | real_human={has_real_human})"
+        f"mode={render_mode} | greeting='{greeting_txt}' | signmark='{signmarks_txt}' | real_human={has_real_human})"
     )
     return out
 

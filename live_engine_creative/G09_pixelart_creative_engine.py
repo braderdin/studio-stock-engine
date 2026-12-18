@@ -144,6 +144,23 @@ def init_g09_db() -> sqlite3.Connection:
     )
     conn.execute(
         """
+        CREATE TABLE IF NOT EXISTS g09_sources (
+            source_id TEXT PRIMARY KEY,
+            run_id TEXT,
+            source_origin TEXT,
+            keyword TEXT,
+            source_url TEXT,
+            source_hash TEXT,
+            vlm_full_notes TEXT,
+            kept_greeting_text TEXT,
+            stripped_signmark TEXT,
+            render_mode TEXT,
+            created_utc TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS g09_assets (
             asset_id TEXT PRIMARY KEY,
             run_id TEXT,
@@ -159,6 +176,43 @@ def init_g09_db() -> sqlite3.Connection:
             output_mb REAL,
             telegram_ok INTEGER,
             created_ts REAL,
+            created_utc TEXT
+        )
+        """
+    )
+    # Tambah lajur lengkap pada g09_assets jika DB lama sudah wujud
+    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(g09_assets)").fetchall()}
+    extra_cols = [
+        ("description_en", "TEXT DEFAULT ''"),
+        ("keywords_csv", "TEXT DEFAULT ''"),
+        ("final_prompt_en", "TEXT DEFAULT ''"),
+        ("lora_used", "TEXT DEFAULT ''"),
+        ("upscaler_used", "TEXT DEFAULT ''"),
+        ("aspect_ratio", "TEXT DEFAULT ''"),
+        ("megapixels", "REAL DEFAULT 0.0"),
+        ("jpeg_quality", "INTEGER DEFAULT 100"),
+        ("metadata_profile_id", "TEXT DEFAULT ''"),
+        ("sha256_hash", "TEXT DEFAULT ''"),
+    ]
+    for col_name, col_def in extra_cols:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE g09_assets ADD COLUMN {col_name} {col_def}")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS g09_cloud_pointers (
+            pointer_id TEXT PRIMARY KEY,
+            asset_id TEXT,
+            telegram_channel_id TEXT,
+            telegram_message_id TEXT,
+            telegram_file_id TEXT,
+            telegram_file_name TEXT,
+            telegram_bot_alias TEXT,
+            redis_meta_key TEXT,
+            vector_namespace TEXT,
+            vector_doc_id TEXT,
+            asset_status TEXT,
+            ss_review_status TEXT,
+            ss_reject_reason TEXT,
             created_utc TEXT
         )
         """
@@ -546,8 +600,16 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
             if _k in g03_item and not g04_payload.get(_k):
                 g04_payload[_k] = g03_item[_k]
         pkg_res = package_and_upload_item(g04_item=g04_payload)
-        out_name = str(pkg_res.get("output_filename") or f"{asset_id}.jpg")
-        tg_ok = bool(pkg_res.get("telegram_ok"))
+        tg = pkg_res.get("telegram") or {}
+        tg_msg_id = str(tg.get("message_id") or "")
+        tg_file_id = str(tg.get("file_id") or "")
+        tg_channel_id = str(tg.get("channel_id") or "")
+        tg_bot_alias = str(tg.get("bot_alias") or "@studio_stock_engine_bot")
+        out_name = str(tg.get("file_name") or pkg_res.get("jpeg_filename") or pkg_res.get("output_filename") or f"{asset_id}.jpg")
+        tg_ok = bool(pkg_res.get("telegram_ok") or tg_msg_id or tg_file_id)
+        final_dims = str(pkg_res.get("pixel_dimensions") or pkg_res.get("final_dimensions") or g04_res.get("final_dimensions") or "")
+        out_mb = float(pkg_res.get("file_size_mb") or pkg_res.get("output_mb") or 0.0)
+        kw_csv = str(pkg_res.get("keywords_csv") or ", ".join(g03_item.get("keywords_en") or []))
 
         # Kunci Redis 10 hari & simpan Vector 5 hari
         redis_mark_seen_10d(redis_client, src_hash, "used")
@@ -563,8 +625,42 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
             theme=g03_item["theme_keyword"],
         )
 
+        # Simpan jadual g09_sources (padanan G07)
         conn.execute(
-            "INSERT OR REPLACE INTO g09_assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            """
+            INSERT OR REPLACE INTO g09_sources (
+                source_id, run_id, source_origin, keyword, source_url, source_hash,
+                vlm_full_notes, kept_greeting_text, stripped_signmark, render_mode, created_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(src.get("source_id") or ""),
+                run_id,
+                str(src.get("source_origin") or ""),
+                str(src.get("keyword") or g03_item.get("theme_keyword") or ""),
+                str(src.get("source_url") or src.get("item_url") or ""),
+                src_hash,
+                str(vlm_data.get("scene_summary") or ""),
+                str(vlm_data.get("detected_greeting_text") or "NONE"),
+                str(vlm_data.get("detected_signmarks") or "NONE"),
+                str(g03_item.get("render_mode") or ""),
+                _utc_now(),
+            ),
+        )
+
+        # Simpan jadual g09_assets penuh (padanan G07)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO g09_assets (
+                asset_id, run_id, source_id, source_origin, source_hash,
+                theme_keyword, render_mode, title_en, palette_signature,
+                output_filename, final_dims, output_mb, telegram_ok,
+                created_ts, created_utc,
+                description_en, keywords_csv, final_prompt_en, lora_used,
+                upscaler_used, aspect_ratio, megapixels, jpeg_quality,
+                metadata_profile_id, sha256_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
             (
                 asset_id,
                 run_id,
@@ -576,10 +672,49 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
                 g03_item["title_en"],
                 g03_item["palette_signature"],
                 out_name,
-                str(pkg_res.get("final_dimensions") or g04_res.get("final_dimensions") or ""),
-                float(pkg_res.get("output_mb") or 0.0),
+                final_dims,
+                out_mb,
                 1 if tg_ok else 0,
                 time.time(),
+                _utc_now(),
+                str(pkg_res.get("description_en") or g03_item.get("description_en") or ""),
+                kw_csv,
+                str(pkg_res.get("final_prompt_en") or g03_item.get("final_prompt_en") or ""),
+                str(pkg_res.get("lora_used") or LOCKED_LORA),
+                str(pkg_res.get("upscaler_used") or LOCKED_UPSCALER),
+                str(pkg_res.get("aspect_ratio") or g03_item.get("suggested_aspect_ratio") or ""),
+                float(pkg_res.get("megapixels") or 0.0),
+                int(pkg_res.get("jpeg_quality") or 100),
+                str(pkg_res.get("metadata_profile_id") or ""),
+                str(pkg_res.get("sha256_hash") or ""),
+            ),
+        )
+
+        # Simpan jadual g09_cloud_pointers (message_id & file_id Telegram untuk tarik semula)
+        ptr_id = f"g9ptr_{asset_id}_{hashlib.sha1(f'{asset_id}:{time.time_ns()}'.encode('utf-8')).hexdigest()[:6]}"
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO g09_cloud_pointers (
+                pointer_id, asset_id, telegram_channel_id, telegram_message_id,
+                telegram_file_id, telegram_file_name, telegram_bot_alias,
+                redis_meta_key, vector_namespace, vector_doc_id,
+                asset_status, ss_review_status, ss_reject_reason, created_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ptr_id,
+                asset_id,
+                tg_channel_id,
+                tg_msg_id,
+                tg_file_id,
+                out_name,
+                tg_bot_alias,
+                f"{REDIS_KEY_PREFIX}src:{src_hash}",
+                VECTOR_NAMESPACE,
+                asset_id,
+                "VERIFIED_ARCHIVED" if tg_ok else "ARCHIVED_NO_TG",
+                "PENDING_SUBMIT",
+                "",
                 _utc_now(),
             ),
         )
@@ -590,6 +725,7 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
             "render_mode": g03_item["render_mode"],
             "output_filename": out_name,
             "telegram_ok": tg_ok,
+            "telegram_message_id": tg_msg_id,
         })
 
     finished_utc = _utc_now()

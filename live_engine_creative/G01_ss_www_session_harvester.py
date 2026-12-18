@@ -657,7 +657,20 @@ def harvest_reference_images(
                 if len(harvested) >= target_total:
                     break
                 if kw_idx > 1:
-                    _human_delay(3.0, 6.0)
+                    try:
+                        # Ritme manusia ringkas sebelum bertukar ke kata kunci baharu
+                        page.mouse.move(
+                            random.randint(240, 1080),
+                            random.randint(180, 600),
+                            steps=random.randint(8, 16),
+                        )
+                        _human_delay(0.8, 1.8)
+                        page.mouse.wheel(0, -random.randint(250, 600))
+                    except Exception:
+                        pass
+                    pause_s = random.uniform(8.0, 16.0)
+                    log_g01(f"  Rehat ritme manusia {pause_s:.1f}s sebelum kata kunci seterusnya...")
+                    time.sleep(pause_s)
 
                 search_url = keyword_to_search_url(chosen_kw)
                 search_urls_used.append(search_url)
@@ -676,9 +689,9 @@ def harvest_reference_images(
                 except Exception:
                     pass
 
-                for _ in range(3):
-                    page.mouse.wheel(0, 800)
-                    _human_delay(0.8, 1.5)
+                for _ in range(random.randint(2, 4)):
+                    page.mouse.wheel(0, random.randint(520, 960))
+                    _human_delay(0.9, 2.1)
 
                 raw_items: List[Dict[str, str]] = page.evaluate(
                     """() => {

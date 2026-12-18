@@ -321,50 +321,101 @@ def _download_pexels_image(url: str, dest_path: Path) -> bool:
 def harvest_pexels_fallback_images(
     *,
     keyword: Optional[str] = None,
+    keywords: Optional[List[str]] = None,
     limit: int = 5,
     buffer_multiplier: int = 2,
     per_page: int = 80,
+    max_requests: int = 3,
     save_json_path: Path = DEFAULT_G08_JSON,
 ) -> Dict[str, Any]:
     """
-    Membuat 1 request ke Pexels API (`per_page=80`), menapis gambar yang sudah
-    bertanda `used`/`rejected`, dan memuat turun calon baharu tanpa mengunci Redis.
+    Membuat sehingga `max_requests` (lalai 3) request berasingan ke Pexels API
+    (`per_page=80` setiap satu = hingga 240 sumber) menggunakan kata kunci
+    berbeza sepenuhnya, menggaul calon, menapis `used`/`rejected`, dan memuat
+    turun calon baharu tanpa mengunci Redis awal.
     """
     api_key = os.getenv("SSE_PEXELS_API_KEY", "").strip()
     if not api_key:
         return {"ok": False, "error": "SSE_PEXELS_API_KEY tidak ditemui dalam persekitaran / .env.local."}
 
-    keywords = [keyword.strip()] if keyword and keyword.strip() else load_pexels_seed_keywords()
-    if not keywords:
+    req_cap = max(1, int(max_requests))
+    per_page_safe = max(1, min(80, int(per_page)))
+
+    base_pool = list(dict.fromkeys(k.strip() for k in load_pexels_seed_keywords() if k.strip()))
+    selected_keywords: List[str] = []
+
+    if keywords:
+        kw_clean = list(dict.fromkeys(str(k).strip() for k in keywords if str(k).strip()))
+        random.shuffle(kw_clean)
+        selected_keywords.extend(kw_clean[:req_cap])
+    elif keyword and keyword.strip():
+        selected_keywords.append(keyword.strip())
+
+    # Lengkapkan sehingga `req_cap` kata kunci berbeza sepenuhnya daripada seed pool
+    if len(selected_keywords) < req_cap and base_pool:
+        remaining = [k for k in base_pool if k.lower() not in {x.lower() for x in selected_keywords}]
+        random.shuffle(remaining)
+        selected_keywords.extend(remaining[: req_cap - len(selected_keywords)])
+
+    if not selected_keywords:
         return {"ok": False, "error": "Tiada kata kunci Pexels ditemui."}
 
-    chosen_kw = keyword.strip() if keyword and keyword.strip() else random.choice(keywords)
-    page_num = random.randint(1, 3)
-    per_page_safe = max(1, min(80, int(per_page)))
-    query = urllib.parse.urlencode({"query": chosen_kw, "per_page": per_page_safe, "page": page_num})
-    search_url = f"{PEXELS_API_SEARCH_URL}?{query}"
-
     t_g08 = time.perf_counter()
-    log_g08(f"Fallback Pexels [{chosen_kw}] (page={page_num}, per_page={per_page_safe}, limit={limit})")
-
-    req = urllib.request.Request(
-        search_url,
-        headers={
-            "Authorization": api_key,
-            "User-Agent": "studio-stock-engine/1.0",
-        },
-        method="GET",
+    log_g08(
+        f"Fallback Pexels [{len(selected_keywords)} kata kunci unik x per_page={per_page_safe}] "
+        f"(limit={limit}): {selected_keywords}"
     )
 
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        return {"ok": False, "error": f"Ralat Pexels API: {exc}"}
+    seen_ids: set[str] = set()
+    candidate_pool: List[tuple[str, Dict[str, Any]]] = []
+    pages_used: Dict[str, int] = {}
+    api_errors: List[str] = []
+    raw_total_returned = 0
 
-    photos = payload.get("photos") or []
-    if not photos:
-        return {"ok": False, "error": f"Pexels memulangkan 0 gambar untuk '{chosen_kw}' (page={page_num})."}
+    for req_idx, chosen_kw in enumerate(selected_keywords, start=1):
+        page_num = random.randint(1, 3)
+        pages_used[chosen_kw] = page_num
+        query = urllib.parse.urlencode({"query": chosen_kw, "per_page": per_page_safe, "page": page_num})
+        search_url = f"{PEXELS_API_SEARCH_URL}?{query}"
+
+        req = urllib.request.Request(
+            search_url,
+            headers={
+                "Authorization": api_key,
+                "User-Agent": "studio-stock-engine/1.0",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            err_msg = f"[{req_idx}/{len(selected_keywords)}] '{chosen_kw}': {exc}"
+            api_errors.append(err_msg)
+            log_g08(f"Amaran Pexels API gagal {err_msg}")
+            continue
+
+        batch_photos = payload.get("photos") or []
+        raw_total_returned += len(batch_photos)
+        added_batch = 0
+        for photo in batch_photos:
+            pid = str(photo.get("id") or "").strip()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            candidate_pool.append((chosen_kw, photo))
+            added_batch += 1
+        log_g08(
+            f"  Request [{req_idx}/{len(selected_keywords)}] '{chosen_kw}' "
+            f"(page={page_num}) -> {len(batch_photos)} foto ({added_batch} unik baharu)."
+        )
+
+    if not candidate_pool:
+        detail = "; ".join(api_errors) if api_errors else "Semua kata kunci memulangkan 0 gambar."
+        return {"ok": False, "error": f"Pexels memulangkan 0 gambar ({detail})."}
+
+    # Gaul semua calon daripada 3 kata kunci supaya pilihan akhir pelbagai
+    random.shuffle(candidate_pool)
 
     ledger_db = get_pexels_ledger_db()
     g06_db = get_creative_db(read_only=True)
@@ -374,7 +425,7 @@ def harvest_pexels_fallback_images(
     harvested: List[Dict[str, Any]] = []
     skipped_locked = 0
 
-    for photo in photos:
+    for chosen_kw, photo in candidate_pool:
         if len(harvested) >= target_limit:
             break
         photo_id = str(photo.get("id") or "").strip()
@@ -395,7 +446,7 @@ def harvest_pexels_fallback_images(
         if not _download_pexels_image(img_url, local_file):
             continue
 
-        # PENTING: Jangan kunci Redis di sini. Kunci hanya selepas muktamad used/rejected di G07.
+        # PENTING: Jangan kunci Redis di sini. Kunci hanya selepas muktamad used/rejected di G07/G09.
         harvested.append({
             "source_id": source_id,
             "source_origin": "pexels",
@@ -414,20 +465,25 @@ def harvest_pexels_fallback_images(
     result = {
         "ok": len(harvested) > 0,
         "module": "G08_pexels_fallback_harvester",
-        "keyword": chosen_kw,
-        "page": page_num,
-        "api_photos_returned": len(photos),
+        "keyword": selected_keywords[0],
+        "keywords": selected_keywords,
+        "requests_made": len(selected_keywords),
+        "pages": pages_used,
+        "api_photos_returned": raw_total_returned,
+        "unique_candidates_pool": len(candidate_pool),
         "skipped_locked_count": skipped_locked,
         "harvested_count": len(harvested),
-        "unpicked_backup_left": max(0, len(photos) - skipped_locked - len(harvested)),
+        "unpicked_backup_left": max(0, len(candidate_pool) - skipped_locked - len(harvested)),
         "ledger_db_path": str(LEDGER_DB_PATH),
         "items": harvested,
     }
     save_json_path.parent.mkdir(parents=True, exist_ok=True)
     save_json_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     log_g08(
-        f"Selesai tuai {len(harvested)} calon Pexels (API={len(photos)}, langkau_kunci={skipped_locked}, "
-        f"baki_bebas={result['unpicked_backup_left']}) dalam {time.perf_counter() - t_g08:.2f}s"
+        f"Selesai tuai {len(harvested)} calon Pexels "
+        f"(request={len(selected_keywords)}, API={raw_total_returned}, unik={len(candidate_pool)}, "
+        f"langkau_kunci={skipped_locked}, baki_bebas={result['unpicked_backup_left']}) "
+        f"dalam {time.perf_counter() - t_g08:.2f}s"
     )
     return result
 
@@ -439,6 +495,7 @@ if __name__ == "__main__":
     parser.add_argument("--keyword", type=str, default="", help="Kata kunci carian khusus (pilihan).")
     parser.add_argument("--limit", type=int, default=3, help="Bilangan sasaran imej untuk dituai.")
     parser.add_argument("--per-page", type=int, default=80, help="Bilangan gambar per request Pexels (maks 80).")
+    parser.add_argument("--requests", type=int, default=3, help="Bilangan request kata kunci unik (lalai 3).")
     args = parser.parse_args()
 
     ledger_db = get_pexels_ledger_db()
@@ -464,5 +521,6 @@ if __name__ == "__main__":
             keyword=args.keyword or None,
             limit=args.limit,
             per_page=args.per_page,
+            max_requests=args.requests,
         )
         print(json.dumps(out, indent=2, ensure_ascii=False))

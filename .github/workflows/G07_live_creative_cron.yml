@@ -28,9 +28,14 @@ on:
           - "5"
           - "10"
       steps:
-        description: "Bilangan langkah difusi FLUX.2 (lalai: 4)"
+        description: "Bilangan langkah difusi FLUX.2 untuk T2I (lalai: 4)"
         required: false
         default: "4"
+        type: string
+      i2i_steps:
+        description: "Bilangan langkah difusi FLUX.2 untuk I2I (lalai: 6)"
+        required: false
+        default: "6"
         type: string
 
 permissions:
@@ -106,11 +111,13 @@ jobs:
           TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
           INPUT_LIMIT: ${{ github.event.inputs.limit || '10' }}
           INPUT_STEPS: ${{ github.event.inputs.steps || '4' }}
+          INPUT_I2I_STEPS: ${{ github.event.inputs.i2i_steps || '6' }}
         run: |
           mkdir -p temp temp/g01_sources temp/g04_renders
           python3 live_engine_creative/G07_live_creative_master_engine.py \
             --limit "${INPUT_LIMIT}" \
-            --steps "${INPUT_STEPS}"
+            --steps "${INPUT_STEPS}" \
+            --i2i-steps "${INPUT_I2I_STEPS}"
 
       - name: "9. Auto-Commit Selamat Pangkalan Data G_creative (.db & manifest .json)"
         if: always()

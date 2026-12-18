@@ -202,6 +202,7 @@ def render_and_upscale_item(
     g03_item: Dict[str, Any],
     *,
     steps: int = 4,
+    i2i_steps: int = 6,
     cfg_scale: float = 1.0,
     tile_size: int = 512,
     dry_run: bool = False,
@@ -285,7 +286,8 @@ def render_and_upscale_item(
             i2i_strength = 0.68
         _flux_kwargs["init_image_path"] = init_img_str
         _flux_kwargs["strength"] = i2i_strength
-        log_g04(f"[{asset_id}] Mod I2I aktif (strength={i2i_strength:.2f}, ref={Path(init_img_str).name})")
+        _flux_kwargs["steps"] = max(1, min(30, int(i2i_steps)))
+        log_g04(f"[{asset_id}] Mod I2I aktif (steps={_flux_kwargs['steps']}, strength={i2i_strength:.2f}, ref={Path(init_img_str).name})")
     else:
         render_mode = "T2I"
 
@@ -356,6 +358,7 @@ def render_batch_from_g03(
     g03_json_path: Path = DEFAULT_G03_JSON,
     output_json_path: Path = DEFAULT_G04_JSON,
     steps: int = 4,
+    i2i_steps: int = 6,
     cfg_scale: float = 1.0,
 ) -> Dict[str, Any]:
     if not g03_json_path.exists():
@@ -369,7 +372,7 @@ def render_batch_from_g03(
     for item in items:
         if not item.get("ok"):
             continue
-        r = render_and_upscale_item(item, steps=steps, cfg_scale=cfg_scale)
+        r = render_and_upscale_item(item, steps=steps, i2i_steps=i2i_steps, cfg_scale=cfg_scale)
         results.append(r)
         if not r.get("ok"):
             failed += 1
@@ -394,7 +397,8 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true", help="Semak konfigurasi LoRA, nisbah aspek & upscaler tanpa memanggil HF Space.")
     parser.add_argument("--input-json", type=str, default=str(DEFAULT_G03_JSON), help="Laluan JSON output G03.")
     parser.add_argument("--output-json", type=str, default=str(DEFAULT_G04_JSON), help="Laluan JSON output G04.")
-    parser.add_argument("--steps", type=int, default=4, help="Bilangan langkah difusi FLUX.2.")
+    parser.add_argument("--steps", type=int, default=4, help="Bilangan langkah difusi FLUX.2 untuk T2I.")
+    parser.add_argument("--i2i-steps", type=int, default=6, help="Bilangan langkah difusi FLUX.2 untuk I2I.")
     args = parser.parse_args()
 
     if args.dry_run:
@@ -416,5 +420,6 @@ if __name__ == "__main__":
             g03_json_path=Path(args.input_json),
             output_json_path=Path(args.output_json),
             steps=args.steps,
+            i2i_steps=args.i2i_steps,
         )
         print(json.dumps(res, indent=2, ensure_ascii=False))

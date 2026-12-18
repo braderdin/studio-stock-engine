@@ -81,6 +81,7 @@ def run_live_creative_pipeline(
     limit: int = 3,
     profile_id: Optional[str] = None,
     steps: int = 4,
+    i2i_steps: int = 6,
     headless: Optional[bool] = None,
     skip_telegram: bool = False,
     no_vector: bool = False,
@@ -106,6 +107,7 @@ def run_live_creative_pipeline(
             "theme_label": theme_label,
             "requested_limit": int(limit),
             "steps": int(steps),
+            "i2i_steps": int(i2i_steps),
             "active_db": str(db.active_db_path),
             "manifest_path": str(db.manifest_path),
             "table_counts": db.get_table_counts(),
@@ -135,7 +137,7 @@ def run_live_creative_pipeline(
             ],
         }
 
-    log_g07(f"Memulakan sesi {run_id} | tema='{theme_label}' | limit={limit} | steps={steps}")
+    log_g07(f"Memulakan sesi {run_id} | tema='{theme_label}' | limit={limit} | steps={steps} | i2i_steps={i2i_steps}")
     db.record_run_start(run_id=run_id, theme_label=theme_label, requested_count=limit)
 
     completed_assets: List[Dict[str, Any]] = []
@@ -232,7 +234,7 @@ def run_live_creative_pipeline(
 
             # 4. G04 — Base FLUX + 0-2 LoRA + Upscale 4x
             t_s4 = time.perf_counter()
-            g04_res = render_and_upscale_item(g03_res, steps=steps)
+            g04_res = render_and_upscale_item(g03_res, steps=steps, i2i_steps=i2i_steps)
             log_g07(f"Langkah G04 selesai ({time.perf_counter() - t_s4:.2f}s)")
             if not g04_res.get("ok"):
                 failed_count += 1
@@ -401,7 +403,8 @@ if __name__ == "__main__":
     parser.add_argument("--keyword", type=str, default="", help="Tema carian khusus (kosong = pilih rawak daripada G01_seed_keywords.txt).")
     parser.add_argument("--limit", type=int, default=3, help="Bilangan imej rujukan untuk diproses per sesi.")
     parser.add_argument("--profile", type=str, default="", help="Pilih PROFILE_ID metadata tertentu (pilihan).")
-    parser.add_argument("--steps", type=int, default=4, help="Bilangan langkah difusi FLUX.2.")
+    parser.add_argument("--steps", type=int, default=4, help="Bilangan langkah difusi FLUX.2 untuk T2I.")
+    parser.add_argument("--i2i-steps", type=int, default=6, help="Bilangan langkah difusi FLUX.2 untuk I2I.")
     parser.add_argument("--headless", action="store_true", help="Jalankan pelayar G01 di latar belakang.")
     parser.add_argument("--skip-telegram", action="store_true", help="Langkau muat naik Telegram (ujian lokal).")
     parser.add_argument("--no-vector", action="store_true", help="Langkau carian & simpanan Vector.")
@@ -413,6 +416,7 @@ if __name__ == "__main__":
         limit=args.limit,
         profile_id=args.profile or None,
         steps=args.steps,
+        i2i_steps=args.i2i_steps,
         headless=True,
         skip_telegram=args.skip_telegram,
         no_vector=args.no_vector,

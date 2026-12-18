@@ -189,8 +189,8 @@ MODEL_SPECS: List[Tuple[str, float]] = [
 
 MAX_LLM_CONCURRENT = 15
 MAX_VLM_CONCURRENT = 15
-MAX_FLUX_CONCURRENT = 2
-MAX_UPSCALE_CONCURRENT = 2
+MAX_FLUX_CONCURRENT = 1
+MAX_UPSCALE_CONCURRENT = 1
 MAX_ONNX_CONCURRENT = 2
 MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT + MAX_FLUX_CONCURRENT + MAX_UPSCALE_CONCURRENT + MAX_ONNX_CONCURRENT
 
@@ -199,7 +199,7 @@ DEFAULT_MAX_TOKENS = 6500
 CONTAINER_RAM_CAP_GB = 98.0
 SAFE_MIN_FREE_RAM_GB = 10.0
 SOFT_RAM_UNLOAD_GB = CONTAINER_RAM_CAP_GB - SAFE_MIN_FREE_RAM_GB
-IDLE_UNLOAD_SECONDS = 60.0
+IDLE_UNLOAD_SECONDS = 1800.0
 
 ESTIMATED_RAM_GB: Dict[str, float] = {
     "LLM": 2.0,
@@ -427,7 +427,7 @@ class ModelWorkerSlot:
                     type_k=8,
                     type_v=8,
                     flash_attn=True,
-                    use_mmap=True,
+                    use_mmap=False,
                     verbose=False,
                 )
             except TypeError:
@@ -438,7 +438,7 @@ class ModelWorkerSlot:
                     n_threads=threads,
                     n_threads_batch=threads,
                     n_batch=512,
-                    use_mmap=True,
+                    use_mmap=False,
                     verbose=False,
                 )
         else:
@@ -453,7 +453,7 @@ class ModelWorkerSlot:
                     type_k=8,
                     type_v=8,
                     flash_attn=True,
-                    use_mmap=True,
+                    use_mmap=False,
                     verbose=False,
                 )
             except TypeError:
@@ -463,7 +463,7 @@ class ModelWorkerSlot:
                     n_threads=threads,
                     n_threads_batch=threads,
                     n_batch=512,
-                    use_mmap=True,
+                    use_mmap=False,
                     verbose=False,
                 )
 
@@ -1769,7 +1769,7 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
     gr.Markdown(
         "## Mini-Engine Primary — 26 Model Cache (16 vCPU + 98 GB RAM | Penampan Selamat 10 GB RAM)\n"
         "- **LLM & VLM (`Qwen3.5-4B-UD-Q4_K_XL` + `mmproj-F16`):** Maksimum **15 serentak** dengan Auto-Unload semasa melahu.\n"
-        "- **FLUX.2-klein-4B-Q8_0 (+10 LoRA) & 4x Upscalers:** Maksimum **2 serentak** + Auto-Queue & **0 GB RAM melahu**."
+        "- **FLUX.2-klein-4B-Q8_0 (+10 LoRA) & 4x Upscalers:** Maksimum **1 serentak** + Auto-Queue & **0 GB RAM melahu**."
     )
     status_box = gr.JSON(value=get_health_status, label="Status Cache Disk 26 Model, Konkurensi & Penampan Selamat 10 GB RAM")
     api_in = gr.Textbox(

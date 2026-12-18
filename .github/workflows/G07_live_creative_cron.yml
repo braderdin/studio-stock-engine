@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "Bilangan gambar per run (lalai: 10)"
+        description: "Bilangan gambar G07 per run (lalai: 5)"
         required: false
-        default: "10"
+        default: "5"
         type: choice
         options:
           - "1"
@@ -37,6 +37,16 @@ on:
         required: false
         default: "6"
         type: string
+      g09_limit:
+        description: "Bilangan gambar Pixel Art G09 per run (lalai: 5)"
+        required: false
+        default: "5"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "5"
+          - "10"
 
 permissions:
   contents: write
@@ -109,7 +119,7 @@ jobs:
           REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
           VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
           TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
-          INPUT_LIMIT: ${{ github.event.inputs.limit || '10' }}
+          INPUT_LIMIT: ${{ github.event.inputs.limit || '5' }}
           INPUT_STEPS: ${{ github.event.inputs.steps || '4' }}
           INPUT_I2I_STEPS: ${{ github.event.inputs.i2i_steps || '6' }}
         run: |
@@ -119,7 +129,25 @@ jobs:
             --steps "${INPUT_STEPS}" \
             --i2i-steps "${INPUT_I2I_STEPS}"
 
-      - name: "9. Auto-Commit Selamat Pangkalan Data G_creative (.db & manifest .json)"
+      - name: "9. Jalankan Enjin Pixel Art G09"
+        if: always()
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          SSE_PEXELS_API_KEY: ${{ secrets.SSE_PEXELS_API_KEY }}
+          REDIS_MULTI_ACCOUNTS_JSON: ${{ secrets.REDIS_MULTI_ACCOUNTS_JSON }}
+          VECTOR_MULTI_ACCOUNTS_JSON: ${{ secrets.VECTOR_MULTI_ACCOUNTS_JSON }}
+          TELEGRAM_ALL_KEY_JSON: ${{ secrets.TELEGRAM_ALL_KEY_JSON }}
+          INPUT_G09_LIMIT: ${{ github.event.inputs.g09_limit || '5' }}
+          INPUT_STEPS: ${{ github.event.inputs.steps || '4' }}
+          INPUT_I2I_STEPS: ${{ github.event.inputs.i2i_steps || '6' }}
+        run: |
+          mkdir -p temp temp/g01_sources temp/g04_renders temp/g09_renders data/G_creative
+          python3 live_engine_creative/G09_pixelart_creative_engine.py \
+            --limit "${INPUT_G09_LIMIT}" \
+            --steps "${INPUT_STEPS}" \
+            --i2i-steps "${INPUT_I2I_STEPS}"
+
+      - name: "10. Auto-Commit Selamat Pangkalan Data G_creative (.db & manifest .json)"
         if: always()
         run: |
           git config --global user.name "github-actions[bot]"
@@ -173,7 +201,7 @@ jobs:
           done
           exit 1
 
-      - name: "10. Muat Naik Laporan & Output JSON Larian G07 (Artifact)"
+      - name: "11. Muat Naik Laporan & Output JSON Larian G07 & G09 (Artifact)"
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -183,6 +211,7 @@ jobs:
             temp/g02_vlm_translated.json
             temp/g03_restyled_prompts.json
             temp/g04_rendered_assets.json
+            temp/g09_pixelart_last_run.json
             temp/g01_debug_empty.png
             temp/g01_debug_empty.html
           retention-days: 7

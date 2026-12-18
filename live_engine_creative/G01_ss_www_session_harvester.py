@@ -82,6 +82,29 @@ def _human_delay(min_s: float = 1.4, max_s: float = 3.2) -> None:
     time.sleep(random.uniform(min_s, max_s))
 
 
+def resolve_cloudflare_turnstile(page: Any, max_retries: int = 10) -> None:
+    """Pemeriksaan dan klik cabaran Cloudflare Turnstile jika muncul."""
+    for _ in range(max_retries):
+        try:
+            for frame in page.frames:
+                if "challenges.cloudflare.com" in frame.url or "turnstile" in frame.url:
+                    chk = frame.query_selector("input[type=checkbox], .ctp-checkbox-label, #challenge-stage")
+                    if chk:
+                        log_g01("Mengklik cabaran Cloudflare Turnstile...")
+                        chk.click()
+                        page.wait_for_timeout(3000)
+            content = page.content().lower()
+            if (
+                "just a moment" not in content
+                and "attention required" not in content
+                and "checking your browser" not in content
+            ):
+                break
+        except Exception:
+            pass
+        page.wait_for_timeout(2000)
+
+
 def load_seed_keywords(path: Path = KEYWORDS_PATH) -> List[str]:
     if not path.exists():
         return [
@@ -238,6 +261,7 @@ def capture_www_session_interactive(min_wait_sec: int = 60, max_wait_sec: int = 
         page = context.new_page()
         try:
             page.goto("https://www.shutterstock.com/", wait_until="domcontentloaded", timeout=45000)
+            resolve_cloudflare_turnstile(page)
             log_g01(
                 f"Sila log masuk dengan email & password (bahasa en-US). "
                 f"Pengesanan auto hanya bermula selepas {min_wait_sec}s..."
@@ -392,6 +416,7 @@ def harvest_reference_images(
         try:
             page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
             _human_delay(3.5, 5.5)
+            resolve_cloudflare_turnstile(page)
 
             try:
                 page.wait_for_selector(

@@ -583,6 +583,7 @@ def _download_preview_image(url: str, dest_path: Path, user_agent: str = "") -> 
 def harvest_reference_images(
     *,
     keyword: Optional[str] = None,
+    keywords: Optional[List[str]] = None,
     limit: int = 5,
     buffer_multiplier: int = 2,
     headless: Optional[bool] = None,
@@ -594,7 +595,7 @@ def harvest_reference_images(
     supaya setiap gambar datang daripada tema unik.
     """
     all_keywords = load_seed_keywords()
-    if not keyword and not all_keywords:
+    if not keyword and not keywords and not all_keywords:
         return {"ok": False, "error": "Tiada kata kunci ditemui."}
 
     req_limit = max(1, int(limit))
@@ -602,6 +603,11 @@ def harvest_reference_images(
     if keyword and keyword.strip():
         selected_keywords = [keyword.strip()]
         target_total = req_limit * per_kw_cap
+    elif keywords:
+        pool = list(dict.fromkeys(str(k).strip() for k in keywords if str(k).strip()))
+        random.shuffle(pool)
+        selected_keywords = pool[: min(req_limit, len(pool))]
+        target_total = len(selected_keywords) * per_kw_cap
     else:
         pool = list(dict.fromkeys(all_keywords))
         random.shuffle(pool)

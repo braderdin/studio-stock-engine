@@ -63,18 +63,15 @@ def main() -> None:
     # 1. Tuai calon rujukan (G01 hingga 3 kata kunci -> fallback G08)
     sources: List[Dict[str, Any]] = []
     chosen_kw = kw_pool[0]
-    for idx, kw in enumerate(kw_pool[:3], start=1):
-        try:
-            g01 = harvest_reference_images(keyword=kw, limit=TARGET_COUNT, headless=True)
-            found = list(g01.get("items") or g01.get("sources") or [])
-            if found:
-                chosen_kw = kw
-                sources = found
-                _log(f"G01 berjaya ({idx}/3): '{kw}' -> {len(sources)} calon")
-                break
-        except Exception as exc:
-            _log(f"G01 cubaan {idx}/3 gagal ({exc})")
-        time.sleep(2)
+    try:
+        g01 = harvest_reference_images(keywords=kw_pool, limit=TARGET_COUNT, headless=True)
+        sources = list(g01.get("items") or g01.get("sources") or [])
+        if sources:
+            _log(f"G01 1-sesi berjaya: {len(sources)} calon pelbagai kata kunci")
+        else:
+            _log("G01 1-sesi pulang 0 calon")
+    except Exception as exc:
+        _log(f"G01 1-sesi gagal ({exc})")
 
     if not sources:
         _log(f"Beralih ke Pexels fallback (G08) untuk '{chosen_kw}'...")

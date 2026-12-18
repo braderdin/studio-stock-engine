@@ -463,32 +463,26 @@ def run_pixelart_pipeline(*, limit: int = 5, steps: int = 4, i2i_steps: int = 6,
 
     log_g09(f"Mula {run_id} | limit={limit} | steps={steps} | i2i_steps={i2i_steps} | lora={LOCKED_LORA} | upscaler={LOCKED_UPSCALER}")
 
-    # 1. Tuai sumber rujukan (G01 hingga 3 kata kunci rawak -> fallback G08)
+    # 1. Tuai sumber rujukan sekaligus dalam 1 sesi G01 (pelbagai kata kunci) -> fallback G08
     import random
 
     kw_pool = list(dict.fromkeys(keywords)) if keywords else ["pixel art retro scene"]
     random.shuffle(kw_pool)
-    kw_candidates = kw_pool[:3]
-    chosen_kw = kw_candidates[0]
+    chosen_kw = kw_pool[0]
     sources: List[Dict[str, Any]] = []
 
-    for kw_idx, kw_try in enumerate(kw_candidates, start=1):
-        try:
-            g01 = harvest_reference_images(keyword=kw_try, limit=max(limit, 3), headless=True)
-            found = list(g01.get("items") or g01.get("sources") or [])
-            if found:
-                chosen_kw = kw_try
-                sources = found
-                log_g09(f"G01 berjaya pada cubaan {kw_idx}/{len(kw_candidates)} ('{kw_try}' -> {len(sources)} calon).")
-                break
-            log_g09(f"G01 cubaan {kw_idx}/{len(kw_candidates)} pulang 0 ('{kw_try}').")
-        except Exception as exc:
-            log_g09(f"Amaran G01 cubaan {kw_idx}/{len(kw_candidates)} gagal ('{kw_try}'): {exc}")
-        if kw_idx < len(kw_candidates):
-            time.sleep(3)
+    try:
+        g01 = harvest_reference_images(keywords=kw_pool, limit=max(limit, 3), headless=True)
+        sources = list(g01.get("items") or g01.get("sources") or [])
+        if sources:
+            log_g09(f"G01 1-sesi berjaya menuai {len(sources)} calon pelbagai kata kunci.")
+        else:
+            log_g09("G01 1-sesi pulang 0 calon.")
+    except Exception as exc:
+        log_g09(f"Amaran G01 1-sesi gagal ({exc}).")
 
     if not sources:
-        log_g09(f"Semua {len(kw_candidates)} cubaan G01 pulang 0; beralih ke Pexels fallback (G08).")
+        log_g09("Beralih ke Pexels fallback (G08).")
         try:
             g08 = harvest_pexels_fallback_images(keyword=chosen_kw, limit=max(limit, 3), per_page=80)
             sources = list(g08.get("items") or g08.get("sources") or [])

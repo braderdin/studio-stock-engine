@@ -21,6 +21,7 @@ on:
         default: "5"
         type: choice
         options:
+          - "0"
           - "1"
           - "2"
           - "3"

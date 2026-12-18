@@ -18,7 +18,7 @@ on:
       limit:
         description: "Bilangan gambar G07 per run (lalai: 5, set 0 untuk langkau)"
         required: false
-        default: "5"
+        default: "0"
         type: choice
         options:
           - "0"
@@ -41,7 +41,7 @@ on:
       g09_limit:
         description: "Bilangan gambar Pixel Art G09 per run (lalai: 5, set 0 untuk langkau)"
         required: false
-        default: "5"
+        default: "10"
         type: choice
         options:
           - "0"

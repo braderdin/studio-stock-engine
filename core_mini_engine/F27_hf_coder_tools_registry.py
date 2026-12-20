@@ -49,6 +49,11 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "desc": "Replace an exact unique text block inside a file.",
     },
     {
+        "tool_name": "replace_lines",
+        "arguments": {"path": "str", "start_line": "int (1-based)", "end_line": "int (inclusive)", "new_text": "str (full indented replacement)"},
+        "desc": "Replace a line range by number from read_file (avoids whitespace mismatch).",
+    },
+    {
         "tool_name": "check_python_syntax",
         "arguments": {"path": "str"},
         "desc": "Run ast.parse and py_compile on a Python file.",
@@ -138,7 +143,7 @@ def tool_apply_patch(
     src = fp.read_text(encoding="utf-8")
     count = src.count(old_text)
     if count == 0:
-        return {"ok": False, "error": "old_text not found in file."}
+        return {"ok": False, "error": "old_text not found in file (indentation mismatch). Use replace_lines(path, start_line, end_line, new_text) instead."}
     if count > 1:
         return {"ok": False, "error": f"old_text tidak unik (jumpa {count} kali). Beri konteks baris lebih spesifik."}
 
@@ -149,6 +154,36 @@ def tool_apply_patch(
         "path": str(fp.relative_to((repo_root or DEFAULT_REPO_ROOT).resolve())),
         "chars_before": len(src),
         "chars_after": len(updated),
+    }
+
+
+def tool_replace_lines(
+    path: str,
+    start_line: int,
+    end_line: int,
+    new_text: str,
+    *,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    fp = _safe_resolve_path(path, repo_root)
+    if not fp.is_file():
+        return {"ok": False, "error": f"File not found: {path}"}
+    lines = fp.read_text(encoding="utf-8").splitlines(keepends=True)
+    total = len(lines)
+    s_idx = max(1, int(start_line))
+    e_idx = min(total, max(s_idx, int(end_line)))
+    if s_idx > total:
+        return {"ok": False, "error": f"start_line {s_idx} > total_lines {total}"}
+    rep = str(new_text)
+    if rep and not rep.endswith("\n"):
+        rep += "\n"
+    updated_lines = lines[: s_idx - 1] + ([rep] if rep else []) + lines[e_idx:]
+    fp.write_text("".join(updated_lines), encoding="utf-8")
+    return {
+        "ok": True,
+        "path": str(fp.relative_to((repo_root or DEFAULT_REPO_ROOT).resolve())),
+        "replaced_lines": f"{s_idx}-{e_idx}",
+        "total_lines_after": len("".join(updated_lines).splitlines()),
     }
 
 
@@ -274,6 +309,13 @@ def execute_tool(
         "apply_patch": lambda: tool_apply_patch(
             path=str(args.get("path") or ""),
             old_text=str(args.get("old_text") or ""),
+            new_text=str(args.get("new_text") or ""),
+            repo_root=repo_root,
+        ),
+        "replace_lines": lambda: tool_replace_lines(
+            path=str(args.get("path") or ""),
+            start_line=int(args.get("start_line") or 1),
+            end_line=int(args.get("end_line") or 1),
             new_text=str(args.get("new_text") or ""),
             repo_root=repo_root,
         ),

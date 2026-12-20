@@ -39,7 +39,7 @@ from core_mini_engine.F27_hf_coder_tools_registry import (
 
 MAX_OBSERVATION_CHARS = 2400
 DEFAULT_AGENT_MODEL = "7b_q4"
-DEFAULT_MAX_STEPS = 6
+DEFAULT_MAX_STEPS = 15
 
 
 # [PENANDA FUNGSI: F28_01_BINA_PROMPT_SISTEM_MCP]
@@ -50,9 +50,10 @@ def build_mcp_system_prompt() -> str:
         "Return ONLY ONE valid JSON object (no markdown fences, no extra prose) matching:\n"
         '{"tool_name": "<name>", "arguments": { ... }, "reason": "max 15 words"}\n\n'
         "Rules:\n"
-        "1. Read only the small line range you need with read_file before editing.\n"
-        "2. After apply_patch, ALWAYS verify with check_python_syntax and/or run_pytest.\n"
-        "3. Call finish ONLY after verification succeeds (or if blocked).\n"
+        "1. First use read_file on the buggy file.\n"
+        "2. Prefer replace_lines (using exact line numbers from read_file) or apply_patch to fix the bug before running checks.\n"
+        "3. After apply_patch, verify with check_python_syntax and run_pytest on the test_*.py file (NEVER on the source file).\n"
+        "4. Call finish ONLY after run_pytest passes.\n"
         'Example: {"tool_name": "read_file", "arguments": {"path": "app.py", "start_line": 1, "end_line": 50}, "reason": "Inspect code"}\n\n'
         f"Available tools:\n{schemas}"
     )
@@ -112,7 +113,7 @@ class MiniCoderMcpAgent:
         self.model = model if model in STANDARD_MODEL_N_CTX and model != "qwen3_embed" else DEFAULT_AGENT_MODEL
         self.n_ctx = STANDARD_MODEL_N_CTX[self.model]
         self.repo_root = (repo_root or DEFAULT_REPO_ROOT).resolve()
-        self.max_steps = max(1, min(12, int(max_steps or DEFAULT_MAX_STEPS)))
+        self.max_steps = max(1, min(20, int(max_steps or DEFAULT_MAX_STEPS)))
         self.system_prompt = build_mcp_system_prompt()
         self.coder = get_mini_coder_engine()
 
@@ -129,6 +130,8 @@ class MiniCoderMcpAgent:
         sid = session_id or f"mcp_{self.model}_{int(time.time())}"
         history: List[Dict[str, Any]] = []
         last_obs_text = ""
+        last_call_sig = ""
+        action_log: List[str] = []
         final_summary = ""
         finished = False
         error_msg: Optional[str] = None
@@ -140,9 +143,12 @@ class MiniCoderMcpAgent:
                     "Choose the SINGLE best first tool call."
                 )
             else:
+                done_str = ", ".join(action_log[-8:])
                 user_prompt = (
+                    f"Goal reminder: {task.strip()}\n"
+                    f"Steps done: [{done_str}]\n"
                     f"Previous tool result:\n{last_obs_text}\n\n"
-                    "Choose the SINGLE next tool call (or call finish if verified)."
+                    "Do NOT repeat an identical tool call that already ran. Choose the SINGLE next tool call."
                 )
 
             if verbose:
@@ -154,7 +160,7 @@ class MiniCoderMcpAgent:
                 preset_code="C1_BUGFIX_STRICT",
                 model=self.model,
                 n_ctx=self.n_ctx,
-                max_tokens=512,
+                max_tokens=1024,
                 session_id=sid,
                 reset_kv=(step_idx == 1),
                 max_json_retries=2,
@@ -192,8 +198,14 @@ class MiniCoderMcpAgent:
             if verbose:
                 print(f"  -> Tool: {tool_name} | args={json.dumps(tool_args, ensure_ascii=False)[:140]}", flush=True)
 
+            call_sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True, ensure_ascii=False)}"
             tool_res = execute_tool(tool_name, tool_args, repo_root=self.repo_root)
+            status_tag = "ok" if tool_res.get("ok") else "fail"
+            action_log.append(f"{step_idx}:{tool_name}({status_tag})")
             last_obs_text = _truncate_obs(tool_res)
+            if call_sig == last_call_sig:
+                last_obs_text += "\n[ANTI-LOOP] You just repeated the exact same call. Pick a DIFFERENT tool (e.g. replace_lines, run_pytest on test_*.py, or finish)."
+            last_call_sig = call_sig
 
             sm = gen.get("space_metrics") or {}
             history.append({

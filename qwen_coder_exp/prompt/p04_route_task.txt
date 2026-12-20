@@ -1,0 +1,3 @@
+Classify this user request into strict JSON only with keys "language", "task_type" (bugfix/feature/refactor/summary), "recommended_model" (7b_q4/7b_q8/3b_q8/1.5b_q8), and "priority" (low/medium/high).
+
+Request: "Fix a ZeroDivisionError inside my FastAPI revenue endpoint before deployment."

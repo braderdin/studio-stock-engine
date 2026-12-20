@@ -1,0 +1,7 @@
+Fix the bugs in this Python function so it handles empty lists, None values, and division by zero safely without crashing. Return clean Python code only inside a ```python block.
+
+def calc_avg(scores=[]):
+    total = 0
+    for s in scores:
+        total += s
+    return total / len(scores)

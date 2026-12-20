@@ -1,0 +1,6 @@
+Summarize this error traceback in 3 short bullet points (root cause, failing line/module, exact fix):
+
+Traceback (most recent call last):
+  File "app.py", line 326, in hydrate_coder_cache
+    if fp.stat().st_size >= int(7800.0 * 1024 * 1024):
+AssertionError: qwen2.5-coder-7b-instruct-q8_0.gguf actual size is 7723.36 MB (below 7800.0 MB threshold)

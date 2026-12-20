@@ -1,0 +1,1 @@
+Create a single self-contained HTML snippet (HTML + CSS + minimal JS) for a dark-mode status card showing an AI model name, latency badge, and a working Copy JSON button. Keep it compact, responsive, and clean.

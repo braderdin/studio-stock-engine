@@ -1,0 +1,1 @@
+Based on the fixed calc_avg function from our previous turn, write 3 concise pytest unit test functions covering: (1) normal integers, (2) empty list, and (3) list containing None values. Return Python code only inside a ```python block.

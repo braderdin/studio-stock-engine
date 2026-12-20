@@ -32,7 +32,7 @@ MAX_CMD_OUTPUT_CHARS = 2000
 STANDARD_MODEL_N_CTX: Dict[str, int] = {
     "7b_q4": 16384,
     "7b_q8": 16384,
-    "3b_q8": 8192,
+    "3b_q8": 16384,
     "1.5b_q8": 8192,
     "qwen3_embed": 8192,
 }

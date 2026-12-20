@@ -22,7 +22,7 @@
   attachBtn.title = "Hantar gambar ke VLM (auto-compress 512px)";
   attachBtn.textContent = "📷";
   attachBtn.style.cssText =
-    "width:auto;padding:8px 11px;font-size:15px;cursor:pointer;background:#1f2d3d;border:1px solid #38bdf866;color:#38bdf8;border-radius:8px;flex-shrink:0;";
+    "width:42px !important;min-width:42px !important;max-width:42px !important;flex:0 0 42px !important;padding:8px 0 !important;font-size:16px;cursor:pointer;background:#1f2d3d;border:1px solid #38bdf866;color:#38bdf8;border-radius:8px;text-align:center;";
   formRow.insertBefore(attachBtn, textarea);
 
   const previewStrip = document.createElement("div");

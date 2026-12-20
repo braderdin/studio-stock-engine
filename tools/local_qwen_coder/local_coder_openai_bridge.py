@@ -52,10 +52,10 @@ WEB_UI_PATH = Path(__file__).resolve().parent / 'web_ui' / 'index.html'
 SUPPORTED_MODELS: Dict[str, int] = {
     "7b_q4": 16384,
     "7b_q8": 16384,
-    "3b_q8": 8192,
+    "3b_q8": 16384,
     "1.5b_q8": 8192,
 }
-DEFAULT_MODEL = "7b_q4"
+DEFAULT_MODEL = "3b_q8"
 DEFAULT_MAX_TOKENS = 2048
 MAX_ALLOWED_TOKENS = 4096
 BRIDGE_CREATED_TS = int(time.time())

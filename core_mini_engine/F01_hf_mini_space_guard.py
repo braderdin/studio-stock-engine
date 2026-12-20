@@ -212,6 +212,48 @@ MINI_VAULT_14_ASSETS: Dict[str, Dict[str, Any]] = {
 
 MINI_VAULT_26_ASSETS = MINI_VAULT_14_ASSETS
 
+DEFAULT_CODER_VAULT_REPO = "braderdin007/qwen2.5-coder-engine-gguf"
+DEFAULT_CODER_DATASET_REPO = "braderdin007/qwen2.5-coder-engine-dataset"
+
+CODER_VAULT_6_ASSETS: Dict[str, Dict[str, Any]] = {
+    "coder_7b_q4": {
+        "filename": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+        "approx_mb": 4466.13,
+        "endpoint": "/coder_chat",
+        "role": "Qwen2.5-Coder 7B Q4_K_M (laju untuk coding & debug harian)",
+    },
+    "coder_7b_q8": {
+        "filename": "qwen2.5-coder-7b-instruct-q8_0.gguf",
+        "approx_mb": 7723.36,
+        "endpoint": "/coder_chat",
+        "role": "Qwen2.5-Coder 7B Q8_0 (ketepatan maksimum untuk refactor akhir)",
+    },
+    "coder_3b_q8": {
+        "filename": "qwen2.5-coder-3b-instruct-q8_0.gguf",
+        "approx_mb": 3448.57,
+        "endpoint": "/coder_chat",
+        "role": "Qwen2.5-Coder 3B Q8_0 (pembantu pantas & ringkasan log)",
+    },
+    "coder_15b_q8": {
+        "filename": "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
+        "approx_mb": 1806.77,
+        "endpoint": "/coder_chat",
+        "role": "Qwen2.5-Coder 1.5B Q8_0 (mikro routing & klasifikasi pantas)",
+    },
+    "embed_nomic_q8": {
+        "filename": "nomic-embed-text-v1.5.Q8_0.gguf",
+        "approx_mb": 139.38,
+        "endpoint": "/embed_text",
+        "role": "Embedding Nomic v1.5 Q8_0 (768 dim, 8K ctx, ringan di CPU)",
+    },
+    "embed_qwen3_q8": {
+        "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "approx_mb": 609.54,
+        "endpoint": "/embed_text",
+        "role": "Embedding Qwen3 0.6B Q8_0 (1024 dim, 32K ctx, multilingual + kod)",
+    },
+}
+
 
 # [PENANDA FUNGSI: F01_02_PENGESANAN_KONFIGURASI_ENV_LOCAL]
 def _read_env_local(env_path: Path = DEFAULT_ENV_LOCAL) -> Dict[str, str]:
@@ -386,14 +428,26 @@ class MiniEngineSpaceGuard:
         ram_free_gb = float(pool.get("ram_free_gb") or 0.0)
         safe_min_gb = float(pool.get("safe_min_free_ram_gb") or SAFE_MIN_FREE_RAM_GB)
 
+        coder_block = res.get("coder_engine") or {}
+        coder_files_cached = coder_block.get("files_cached") or []
+        coder_cached_names = {str(item.get("file")) for item in coder_files_cached if isinstance(item, dict)}
+        coder_expected_names = {str(spec["filename"]) for spec in CODER_VAULT_6_ASSETS.values()}
+        coder_missing_files = sorted(coder_expected_names - coder_cached_names)
+        total_32_cached = len(cached_names) + len(coder_cached_names)
+
         out = {
             "ok": True,
             "space_id": self.space_id,
             "elapsed_sec": elapsed,
             "total_models_cached": len(cached_names),
+            "coder_models_cached": len(coder_cached_names),
+            "total_32_models_cached": total_32_cached,
             "all_14_models_ready": len(missing_files) == 0,
             "all_26_models_ready": len(missing_files) == 0,
+            "all_6_coder_models_ready": len(coder_missing_files) == 0,
+            "all_32_models_ready": (len(missing_files) == 0 and len(coder_missing_files) == 0),
             "missing_files": missing_files,
+            "coder_missing_files": coder_missing_files,
             "ram_used_gb": pool.get("ram_used_gb"),
             "ram_limit_gb": pool.get("ram_limit_gb"),
             "ram_free_gb": ram_free_gb,
@@ -458,6 +512,10 @@ class MiniEngineSpaceGuard:
             "space_id": self.space_id,
             "vault_repo": self.vault_repo,
             "total_registered_assets": len(MINI_VAULT_14_ASSETS),
+            "coder_vault_repo": DEFAULT_CODER_VAULT_REPO,
+            "coder_dataset_repo": DEFAULT_CODER_DATASET_REPO,
+            "total_coder_assets": len(CODER_VAULT_6_ASSETS),
+            "total_all_32_assets": len(MINI_VAULT_14_ASSETS) + len(CODER_VAULT_6_ASSETS),
             "hf_token_configured": bool(self.hf_token),
             "hf_token_source": self.token_source,
             "cf_keepalive_url": self.cf_keepalive_url,

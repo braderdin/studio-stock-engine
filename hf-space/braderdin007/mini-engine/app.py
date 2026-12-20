@@ -238,7 +238,7 @@ EMBED_REGISTRY: Dict[str, str] = {
 
 CODER_MODEL_SPECS: List[Tuple[str, float]] = [
     ("qwen2.5-coder-7b-instruct-q4_k_m.gguf", 4400.0),
-    ("qwen2.5-coder-7b-instruct-q8_0.gguf", 7800.0),
+    ("qwen2.5-coder-7b-instruct-q8_0.gguf", 7500.0),
     ("qwen2.5-coder-3b-instruct-q8_0.gguf", 3400.0),
     ("qwen2.5-coder-1.5b-instruct-q8_0.gguf", 1700.0),
     ("nomic-embed-text-v1.5.Q8_0.gguf", 135.0),

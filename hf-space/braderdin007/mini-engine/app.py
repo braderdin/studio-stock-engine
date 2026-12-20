@@ -211,6 +211,549 @@ ESTIMATED_RAM_GB: Dict[str, float] = {
 
 _THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", flags=re.IGNORECASE)
 
+# ==============================================================================
+# 0B. KONFIGURASI QWEN2.5-CODER ENGINE & EMBEDDING (REPO BERASINGAN)
+# ==============================================================================
+CODER_MODEL_REPO = os.getenv("HF_CODER_MODEL_REPO", "braderdin007/qwen2.5-coder-engine-gguf")
+CODER_DATASET_REPO = os.getenv("HF_CODER_DATASET_REPO", "braderdin007/qwen2.5-coder-engine-dataset")
+CODER_CACHE_DIR = DISK_CACHE_DIR / "coder_engine"
+
+CODER_REGISTRY: Dict[str, str] = {
+    "7b_q4": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+    "coder_7b_fast": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+    "7b_q8": "qwen2.5-coder-7b-instruct-q8_0.gguf",
+    "coder_7b_pro": "qwen2.5-coder-7b-instruct-q8_0.gguf",
+    "3b_q8": "qwen2.5-coder-3b-instruct-q8_0.gguf",
+    "coder_3b": "qwen2.5-coder-3b-instruct-q8_0.gguf",
+    "1.5b_q8": "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
+    "coder_1.5b": "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
+}
+
+EMBED_REGISTRY: Dict[str, str] = {
+    "qwen3_embed": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "qwen3_0.6b": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "nomic": "nomic-embed-text-v1.5.Q8_0.gguf",
+    "nomic_v1.5": "nomic-embed-text-v1.5.Q8_0.gguf",
+}
+
+CODER_MODEL_SPECS: List[Tuple[str, float]] = [
+    ("qwen2.5-coder-7b-instruct-q4_k_m.gguf", 4400.0),
+    ("qwen2.5-coder-7b-instruct-q8_0.gguf", 7800.0),
+    ("qwen2.5-coder-3b-instruct-q8_0.gguf", 3400.0),
+    ("qwen2.5-coder-1.5b-instruct-q8_0.gguf", 1700.0),
+    ("nomic-embed-text-v1.5.Q8_0.gguf", 135.0),
+    ("Qwen3-Embedding-0.6B-Q8_0.gguf", 600.0),
+]
+
+CODER_ESTIMATED_RAM_GB: Dict[str, float] = {
+    "qwen2.5-coder-7b-instruct-q4_k_m.gguf": 7.5,
+    "qwen2.5-coder-7b-instruct-q8_0.gguf": 11.5,
+    "qwen2.5-coder-3b-instruct-q8_0.gguf": 5.0,
+    "qwen2.5-coder-1.5b-instruct-q8_0.gguf": 3.0,
+    "nomic-embed-text-v1.5.Q8_0.gguf": 0.5,
+    "Qwen3-Embedding-0.6B-Q8_0.gguf": 1.5,
+}
+
+MAX_CODER_CONCURRENT = 2
+MAX_EMBED_CONCURRENT = 2
+DEFAULT_CODER_N_CTX = 32768
+DEFAULT_CODER_MAX_TOKENS = 6500
+DEFAULT_EMBED_N_CTX = 8192
+
+CODER_CACHE_STATUS: Dict[str, Any] = {
+    "ok": False,
+    "model_repo": CODER_MODEL_REPO,
+    "dataset_repo": CODER_DATASET_REPO,
+    "disk_cache_dir": str(CODER_CACHE_DIR),
+    "files_cached": [],
+    "total_models_cached": 0,
+    "last_error": "",
+    "hydrated_at_utc": "",
+}
+_CODER_CACHE_LOCK = threading.Lock()
+
+
+def _resolve_coder_model_file(model_alias: str) -> str:
+    key = (model_alias or "7b_q4").strip()
+    if key in CODER_REGISTRY.values():
+        return key
+    mapped = CODER_REGISTRY.get(key.lower())
+    if mapped:
+        return mapped
+    raise ValueError(
+        f"Model coder tidak dikenali: '{model_alias}'. Pilihan sah: {sorted(CODER_REGISTRY.keys())}"
+    )
+
+
+def _resolve_embed_model_file(model_alias: str) -> str:
+    key = (model_alias or "qwen3_embed").strip()
+    if key in EMBED_REGISTRY.values():
+        return key
+    mapped = EMBED_REGISTRY.get(key.lower())
+    if mapped:
+        return mapped
+    raise ValueError(
+        f"Model embedding tidak dikenali: '{model_alias}'. Pilihan sah: {sorted(EMBED_REGISTRY.keys())}"
+    )
+
+
+def _ensure_single_coder_file(filename: str, force: bool = False) -> Path:
+    spec_map = dict(CODER_MODEL_SPECS)
+    if filename not in spec_map:
+        raise ValueError(f"Fail coder/embed tidak tersenarai dalam CODER_MODEL_SPECS: {filename}")
+    min_bytes = int(spec_map[filename] * 1024 * 1024)
+    target = CODER_CACHE_DIR / filename
+    with _CODER_CACHE_LOCK:
+        CODER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if force or not (target.exists() and target.stat().st_size >= min_bytes):
+            token = _resolve_hf_token()
+            print(f"[CODER CACHE] Memuat turun {filename} dari {CODER_MODEL_REPO}...", flush=True)
+            dl_path = hf_hub_download(repo_id=CODER_MODEL_REPO, filename=filename, token=token)
+            tmp_path = CODER_CACHE_DIR / f".tmp_{filename}"
+            shutil.copy2(dl_path, tmp_path)
+            tmp_path.replace(target)
+            try:
+                Path(dl_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+            hf_hub_cache = Path.home() / ".cache" / "huggingface" / "hub"
+            if hf_hub_cache.exists():
+                shutil.rmtree(hf_hub_cache, ignore_errors=True)
+            _force_linux_malloc_trim()
+    return target
+
+
+def hydrate_coder_cache(force: bool = False) -> Dict[str, Any]:
+    try:
+        CODER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cached_list: List[Dict[str, Any]] = []
+        for fname, _min_mb in CODER_MODEL_SPECS:
+            target = _ensure_single_coder_file(fname, force=force)
+            cached_list.append({
+                "file": fname,
+                "size_mb": round(target.stat().st_size / (1024 ** 2), 2),
+                "cache_location": str(target),
+            })
+        CODER_CACHE_STATUS.update({
+            "ok": len(cached_list) == len(CODER_MODEL_SPECS),
+            "total_models_cached": len(cached_list),
+            "files_cached": cached_list,
+            "last_error": "",
+            "hydrated_at_utc": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception as exc:
+        CODER_CACHE_STATUS["ok"] = False
+        CODER_CACHE_STATUS["last_error"] = str(exc)
+        print(f"[RALAT CODER CACHE] {exc}", flush=True)
+    return {
+        **CODER_CACHE_STATUS,
+        "pool_snapshot": CODER_POOL_MANAGER.snapshot(),
+    }
+
+
+def _scan_coder_cache_status() -> Dict[str, Any]:
+    files_found: List[Dict[str, Any]] = []
+    if CODER_CACHE_DIR.exists():
+        for fname, min_mb in CODER_MODEL_SPECS:
+            fp = CODER_CACHE_DIR / fname
+            if fp.exists() and fp.stat().st_size >= int(min_mb * 1024 * 1024):
+                files_found.append({
+                    "file": fname,
+                    "size_mb": round(fp.stat().st_size / (1024 ** 2), 2),
+                    "cache_location": str(fp),
+                })
+    return {
+        **CODER_CACHE_STATUS,
+        "ok": len(files_found) == len(CODER_MODEL_SPECS),
+        "total_models_cached": len(files_found),
+        "files_cached": files_found,
+        "pool_snapshot": CODER_POOL_MANAGER.snapshot(),
+    }
+
+
+class CoderWorkerSlot:
+    def __init__(self, slot_id: int, kind: str, model_file: str, threads: int, n_ctx: int) -> None:
+        self.slot_id = slot_id
+        self.kind = kind  # "CODER" atau "EMBED"
+        self.model_file = model_file
+        self.threads = threads
+        self.n_ctx = n_ctx
+        self.in_use = True
+        self.last_used = time.time()
+        self.active_session_id: Optional[str] = None
+
+        model_path = _ensure_single_coder_file(model_file, force=False)
+        if kind == "EMBED":
+            self.model = Llama(
+                model_path=str(model_path),
+                embedding=True,
+                n_ctx=n_ctx,
+                n_threads=threads,
+                n_threads_batch=threads,
+                n_batch=512,
+                use_mmap=False,
+                verbose=False,
+            )
+        else:
+            try:
+                self.model = Llama(
+                    model_path=str(model_path),
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    type_k=8,
+                    type_v=8,
+                    flash_attn=True,
+                    use_mmap=False,
+                    verbose=False,
+                )
+            except TypeError:
+                self.model = Llama(
+                    model_path=str(model_path),
+                    n_ctx=n_ctx,
+                    n_threads=threads,
+                    n_threads_batch=threads,
+                    n_batch=512,
+                    use_mmap=False,
+                    verbose=False,
+                )
+
+    def close(self) -> None:
+        try:
+            if getattr(self, "model", None) is not None:
+                del self.model
+        except Exception:
+            pass
+        self.model = None
+        self.active_session_id = None
+
+
+class CoderPoolManager:
+    def __init__(
+        self,
+        max_coder_concurrent: int = MAX_CODER_CONCURRENT,
+        max_embed_concurrent: int = MAX_EMBED_CONCURRENT,
+    ) -> None:
+        self.max_coder_concurrent = max_coder_concurrent
+        self.max_embed_concurrent = max_embed_concurrent
+        self.max_total_workers = max_coder_concurrent + max_embed_concurrent
+        self._sems: Dict[str, threading.BoundedSemaphore] = {
+            "CODER": threading.BoundedSemaphore(max_coder_concurrent),
+            "EMBED": threading.BoundedSemaphore(max_embed_concurrent),
+        }
+        self._lock = threading.Lock()
+        self._workers: List[CoderWorkerSlot] = []
+        self._active_by_kind: Dict[str, int] = {"CODER": 0, "EMBED": 0}
+        self._next_slot_id = 1
+        self._total_unloads = 0
+        self._last_idle_ts = time.time()
+
+    def _optimal_threads(self, kind: str) -> int:
+        total_vcpus = get_container_cpu_stats()["total_usable_vcpus"]
+        if kind == "EMBED":
+            return max(2, min(8, total_vcpus // max(1, self._active_by_kind["EMBED"])))
+        return max(4, min(16, total_vcpus // max(1, self._active_by_kind["CODER"])))
+
+    def _evict_idle_locked(self, only_if_needed: bool = False) -> int:
+        idle = [w for w in self._workers if not w.in_use]
+        if not idle:
+            return 0
+        idle.sort(key=lambda x: x.last_used)
+        targets = [idle[0]] if only_if_needed else idle
+        for w in targets:
+            self._workers.remove(w)
+            w.close()
+        self._total_unloads += 1
+        _force_linux_malloc_trim()
+        return len(targets)
+
+    def acquire_worker(
+        self,
+        kind: str,
+        model_file: str,
+        n_ctx: int,
+        session_id: Optional[str] = None,
+    ) -> CoderWorkerSlot:
+        norm = "EMBED" if str(kind).upper() == "EMBED" else "CODER"
+        sem = self._sems[norm]
+        sem.acquire()
+        try:
+            with self._lock:
+                self._active_by_kind[norm] += 1
+                # 1. Utamakan worker melahu yang mempunyai model_file, n_ctx & session_id sama (KV cache hit!)
+                if session_id:
+                    for w in self._workers:
+                        if (
+                            not w.in_use
+                            and w.kind == norm
+                            and w.model_file == model_file
+                            and w.n_ctx == n_ctx
+                            and w.active_session_id == session_id
+                        ):
+                            w.in_use = True
+                            w.last_used = time.time()
+                            return w
+
+                # 2. Guna semula worker melahu dengan model_file & n_ctx sama
+                for w in self._workers:
+                    if not w.in_use and w.kind == norm and w.model_file == model_file and w.n_ctx == n_ctx:
+                        w.in_use = True
+                        w.last_used = time.time()
+                        return w
+
+                # 3. Buang worker melahu tertua jika had maksimum slot dicapai
+                while len(self._workers) >= self.max_total_workers:
+                    if self._evict_idle_locked(only_if_needed=True) == 0:
+                        break
+
+                slot_id = self._next_slot_id
+                self._next_slot_id += 1
+                threads = self._optimal_threads(norm)
+
+            req_ram = CODER_ESTIMATED_RAM_GB.get(model_file, 8.0 if norm == "CODER" else 1.5)
+            if "POOL_MANAGER" in globals():
+                POOL_MANAGER.ensure_safe_ram_before_load(
+                    required_ram_gb=req_ram,
+                    task_label=f"{norm}:{model_file}",
+                )
+
+            new_worker = CoderWorkerSlot(
+                slot_id=slot_id,
+                kind=norm,
+                model_file=model_file,
+                threads=threads,
+                n_ctx=n_ctx,
+            )
+            with self._lock:
+                self._workers.append(new_worker)
+            return new_worker
+        except Exception:
+            with self._lock:
+                self._active_by_kind[norm] = max(0, self._active_by_kind[norm] - 1)
+                if sum(self._active_by_kind.values()) == 0:
+                    self._last_idle_ts = time.time()
+            sem.release()
+            raise
+
+    def release_worker(self, worker: Optional[CoderWorkerSlot], kind: str = "CODER") -> None:
+        norm = "EMBED" if (worker.kind if worker is not None else str(kind).upper()) == "EMBED" else "CODER"
+        with self._lock:
+            if worker is not None:
+                worker.in_use = False
+                worker.last_used = time.time()
+            self._active_by_kind[norm] = max(0, self._active_by_kind[norm] - 1)
+            if sum(self._active_by_kind.values()) == 0:
+                self._last_idle_ts = time.time()
+        self._sems[norm].release()
+
+    def unload_idle_or_all(self, force: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            active_sum = sum(self._active_by_kind.values())
+            if active_sum > 0 and not force:
+                return self.snapshot_locked()
+            evicted = self._evict_idle_locked(only_if_needed=False)
+            if evicted > 0:
+                print(f"[CODER UNLOAD] {evicted} worker coder/embed dinyahmuat dari RAM.", flush=True)
+            return self.snapshot_locked()
+
+    def watchdog_tick(self) -> None:
+        with self._lock:
+            if sum(self._active_by_kind.values()) == 0 and self._workers:
+                if (time.time() - self._last_idle_ts) >= IDLE_UNLOAD_SECONDS:
+                    evicted = self._evict_idle_locked(only_if_needed=False)
+                    if evicted > 0:
+                        print(f"[CODER WATCHDOG] Melahu >{IDLE_UNLOAD_SECONDS}s — {evicted} worker dinyahmuat.", flush=True)
+
+    def snapshot_locked(self) -> Dict[str, Any]:
+        return {
+            "max_coder_concurrent": self.max_coder_concurrent,
+            "max_embed_concurrent": self.max_embed_concurrent,
+            "active_coder_calls": self._active_by_kind["CODER"],
+            "active_embed_calls": self._active_by_kind["EMBED"],
+            "workers_in_ram": [
+                {
+                    "slot_id": w.slot_id,
+                    "kind": w.kind,
+                    "model_file": w.model_file,
+                    "n_ctx": w.n_ctx,
+                    "in_use": w.in_use,
+                    "session_id": w.active_session_id or "",
+                }
+                for w in self._workers
+            ],
+            "total_unloads": self._total_unloads,
+        }
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return self.snapshot_locked()
+
+
+CODER_POOL_MANAGER = CoderPoolManager()
+
+
+def run_coder_inference(payload_json: str) -> Dict[str, Any]:
+    """Inferens Qwen2.5-Coder (7b_q4 / 7b_q8 / 3b_q8 / 1.5b_q8) dengan KV cache pintar ikut session_id."""
+    t_wait = time.perf_counter()
+    worker: Optional[CoderWorkerSlot] = None
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        model_alias = str(req.get("model") or "7b_q4").strip()
+        model_file = _resolve_coder_model_file(model_alias)
+
+        prompt = str(req.get("prompt") or req.get("user_prompt") or "").strip()
+        messages = req.get("messages")
+        if not prompt and not messages:
+            raise ValueError("Parameter `prompt` atau `messages` diperlukan.")
+
+        system_prompt = str(req.get("system_prompt") or "").strip()
+        temperature = float(req.get("temperature", 0.2))
+        top_p = float(req.get("top_p", 0.9))
+        top_k = int(req.get("top_k", 40))
+        repeat_penalty = float(req.get("repeat_penalty", 1.05))
+        n_ctx = max(2048, min(32768, int(req.get("n_ctx", DEFAULT_CODER_N_CTX))))
+        max_tokens = max(64, min(n_ctx - 512, int(req.get("max_tokens", DEFAULT_CODER_MAX_TOKENS))))
+        json_mode = bool(req.get("json_mode", False))
+        session_id = str(req.get("session_id") or "").strip() or None
+        reset_kv = bool(req.get("reset_kv", False))
+
+        worker = CODER_POOL_MANAGER.acquire_worker(
+            kind="CODER",
+            model_file=model_file,
+            n_ctx=n_ctx,
+            session_id=session_id,
+        )
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        # Reset KV cache hanya jika diminta atau sesi/projek bertukar
+        kv_was_reset = False
+        if reset_kv or session_id is None or worker.active_session_id != session_id:
+            if hasattr(worker.model, "reset"):
+                worker.model.reset()
+            kv_was_reset = True
+        worker.active_session_id = session_id
+
+        if isinstance(messages, list) and messages:
+            chat_msgs = messages
+        elif system_prompt:
+            chat_msgs = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ]
+        else:
+            chat_msgs = [{"role": "user", "content": prompt}]
+
+        kwargs: Dict[str, Any] = {
+            "messages": chat_msgs,
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": top_k,
+            "repeat_penalty": repeat_penalty,
+            "max_tokens": max_tokens,
+        }
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+
+        t_inf = time.perf_counter()
+        result = worker.model.create_chat_completion(**kwargs)
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        content = (result["choices"][0]["message"]["content"] or "").strip()
+        return {
+            "ok": True,
+            "mode": "CODER",
+            "model_alias": model_alias,
+            "model": model_file,
+            "session_id": session_id or "",
+            "kv_was_reset": kv_was_reset,
+            "text": content,
+            "usage": result.get("usage", {}),
+            "metrics": {
+                "slot_id": worker.slot_id,
+                "threads_allocated": worker.threads,
+                "n_ctx": n_ctx,
+                "max_tokens": max_tokens,
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "coder_pool": CODER_POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "CODER", "error": str(exc)}
+    finally:
+        CODER_POOL_MANAGER.release_worker(worker, kind="CODER")
+
+
+def run_embed_inference(payload_json: str) -> Dict[str, Any]:
+    """Penghasilan dense vector (Qwen3-Embedding-0.6B-Q8_0 / Nomic Embed Text v1.5 Q8_0)."""
+    t_wait = time.perf_counter()
+    worker: Optional[CoderWorkerSlot] = None
+    try:
+        req = json.loads(payload_json) if isinstance(payload_json, str) else payload_json
+        model_alias = str(req.get("model") or "qwen3_embed").strip()
+        model_file = _resolve_embed_model_file(model_alias)
+        task_type = str(req.get("task_type") or "document").strip().lower()
+        n_ctx = max(512, min(32768, int(req.get("n_ctx", DEFAULT_EMBED_N_CTX))))
+
+        raw_input = req.get("texts") if req.get("texts") is not None else req.get("text")
+        if isinstance(raw_input, str):
+            texts = [raw_input]
+        elif isinstance(raw_input, list):
+            texts = [str(x) for x in raw_input if str(x).strip()]
+        else:
+            raise ValueError("Parameter `text` atau `texts` diperlukan.")
+        if not texts:
+            raise ValueError("Senarai teks embedding kosong.")
+
+        # Auto-prefix khusus untuk nomic-embed-text-v1.5
+        if "nomic-embed-text-v1.5" in model_file.lower():
+            prefix = "search_query: " if task_type == "query" else "search_document: "
+            prepared_texts = [
+                t if t.startswith(("search_query:", "search_document:")) else f"{prefix}{t}"
+                for t in texts
+            ]
+        else:
+            prepared_texts = texts
+
+        worker = CODER_POOL_MANAGER.acquire_worker(
+            kind="EMBED",
+            model_file=model_file,
+            n_ctx=n_ctx,
+            session_id=None,
+        )
+        queue_wait_sec = round(time.perf_counter() - t_wait, 3)
+
+        t_inf = time.perf_counter()
+        vectors: List[List[float]] = []
+        for t in prepared_texts:
+            resp = worker.model.create_embedding(t)
+            vectors.append(resp["data"][0]["embedding"])
+        infer_sec = round(time.perf_counter() - t_inf, 3)
+
+        dim = len(vectors[0]) if vectors else 0
+        return {
+            "ok": True,
+            "mode": "EMBED",
+            "model_alias": model_alias,
+            "model": model_file,
+            "task_type": task_type,
+            "count": len(vectors),
+            "dimensions": dim,
+            "embeddings": vectors,
+            "metrics": {
+                "slot_id": worker.slot_id,
+                "threads_allocated": worker.threads,
+                "queue_wait_sec": queue_wait_sec,
+                "infer_sec": infer_sec,
+                "coder_pool": CODER_POOL_MANAGER.snapshot(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "mode": "EMBED", "error": str(exc)}
+    finally:
+        CODER_POOL_MANAGER.release_worker(worker, kind="EMBED")
+
 
 # ==============================================================================
 # 1. TELEMETRI PERKAKASAN KONTENA (16 vCPU + ~98 GB RAM — TANPA ZEROGPU)
@@ -1736,6 +2279,7 @@ def gpu_probe_slot() -> Dict[str, Any]:
 
 def force_unload_ram() -> Dict[str, Any]:
     POOL_MANAGER.unload_idle_or_all(force=False)
+    CODER_POOL_MANAGER.unload_idle_or_all(force=False)
     _unload_idle_onnx_sessions(force=False)
     return get_health_status()
 
@@ -1752,15 +2296,18 @@ def get_health_status() -> Dict[str, Any]:
         "disk_free_gb": disk_free_gb,
         "cpu_guard": get_container_cpu_stats(),
         "concurrency_and_ram": POOL_MANAGER.snapshot(),
+        "coder_engine": _scan_coder_cache_status(),
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
 
 def _background_supervisor() -> None:
     hydrate_disk_cache(force=False)
+    hydrate_coder_cache(force=False)
     while True:
         time.sleep(15)
         POOL_MANAGER.watchdog_tick()
+        CODER_POOL_MANAGER.watchdog_tick()
 
 
 threading.Thread(target=_background_supervisor, daemon=True).start()
@@ -1810,6 +2357,15 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
     birefnet_btn.click(fn=run_birefnet_cutout, inputs=api_in, outputs=api_out, api_name="birefnet_cutout")
     dwpose_btn.click(fn=run_dwpose_extract, inputs=api_in, outputs=api_out, api_name="dwpose_extract")
     depth_btn.click(fn=run_depth_extract, inputs=api_in, outputs=api_out, api_name="depth_extract")
+
+    with gr.Row():
+        coder_health_btn = gr.Button("Segerak Cache Coder (6 GGUF)", variant="secondary")
+        coder_btn = gr.Button("Qwen2.5-Coder Chat", variant="secondary")
+        embed_btn = gr.Button("Embed Text (Qwen3/Nomic)", variant="secondary")
+
+    coder_health_btn.click(fn=hydrate_coder_cache, outputs=api_out, api_name="coder_health")
+    coder_btn.click(fn=run_coder_inference, inputs=api_in, outputs=api_out, api_name="coder_chat")
+    embed_btn.click(fn=run_embed_inference, inputs=api_in, outputs=api_out, api_name="embed_text")
 
 demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
 demo.launch(server_name="0.0.0.0", server_port=7860)

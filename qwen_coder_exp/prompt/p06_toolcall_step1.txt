@@ -1,0 +1,17 @@
+You are a coding agent with MCP tools. Return ONLY valid JSON (no markdown fences, no extra prose) matching this exact schema:
+{
+  "tool_name": "one of: read_file | run_pytest | apply_patch | search_codebase | finish",
+  "arguments": { ... },
+  "next_step_expected": "short string describing the next step after tool returns",
+  "reason": "max 15 words"
+}
+
+Available tools:
+- read_file(path: str, start_line: int, end_line: int)
+- run_pytest(test_path: str)
+- apply_patch(path: str, old_text: str, new_text: str)
+- search_codebase(query: str, top_k: int)
+- finish(summary: str)
+
+Task:
+User reported `TypeError: unsupported operand type(s) for +=: 'int' and 'NoneType'` inside `calc_avg` in `utils/metrics.py` around line 42. Choose the SINGLE best FIRST tool call to inspect the bug before patching.

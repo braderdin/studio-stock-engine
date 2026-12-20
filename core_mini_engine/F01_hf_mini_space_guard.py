@@ -306,6 +306,7 @@ class MiniEngineSpaceGuard:
                 break
 
         self._client_lock = threading.Lock()
+        self._shared_client: Any = None
         self._last_health_cache: Optional[Dict[str, Any]] = None
         self._last_health_ts: float = 0.0
 
@@ -320,6 +321,18 @@ class MiniEngineSpaceGuard:
         if "hf_token" in sig_params:
             return ClientCls(self.space_id, hf_token=tok)
         return ClientCls(self.space_id)
+
+    def get_client(self, force_reconnect: bool = False) -> Any:
+        """Mengguna semula Gradio Client sedia ada untuk elak overhead sambungan berulang."""
+        with self._client_lock:
+            if force_reconnect or self._shared_client is None:
+                self._shared_client = self.create_client()
+            return self._shared_client
+
+    def reset_client(self) -> None:
+        """Membersihkan cache Gradio Client supaya panggilan seterusnya menyambung semula."""
+        with self._client_lock:
+            self._shared_client = None
 
     def predict_json_endpoint(
         self,
@@ -338,7 +351,7 @@ class MiniEngineSpaceGuard:
 
         for attempt in range(1, max(1, max_retries) + 1):
             try:
-                client = self.create_client()
+                client = self.get_client(force_reconnect=(attempt > 1))
                 if payload_str is not None:
                     raw = client.predict(payload_str, api_name=api_name)
                 else:
@@ -356,6 +369,7 @@ class MiniEngineSpaceGuard:
                 return {"ok": True, "raw_result": raw}
             except Exception as exc:
                 last_err = str(exc)
+                self.reset_client()
                 if attempt < max_retries:
                     time.sleep(retry_backoff_sec * attempt)
 

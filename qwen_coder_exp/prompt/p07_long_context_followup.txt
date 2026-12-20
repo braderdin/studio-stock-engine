@@ -1,0 +1,5 @@
+Based on the module provided earlier in this session, find the SINGLE function that contains an intentional division-by-zero / None bug (hint: check around item_142), and reply with ONLY:
+1. Function name
+2. One-line root cause
+3. One-line fixed expression
+Keep the entire answer under 60 words.

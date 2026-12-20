@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "studio-stock-engine-coder": {
+      "command": "/home/braderdin/studio-stock-engine/venv/bin/python3",
+      "args": [
+        "/home/braderdin/studio-stock-engine/tools/local_qwen_coder/local_mcp_stdio_server.py"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "read_file",
+        "check_python_syntax",
+        "search_code_index"
+      ]
+    }
+  }
+}

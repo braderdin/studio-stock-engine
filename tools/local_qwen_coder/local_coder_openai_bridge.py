@@ -43,6 +43,7 @@ from core_mini_engine.F24_hf_qwen_coder_engine import get_mini_coder_engine
 from core_mini_engine.F27_hf_coder_tools_registry import VALID_TOOL_NAMES, execute_tool
 from tools.local_qwen_coder.studio_coder_agent import StudioCoderAgent
 from tools.local_qwen_coder.studio_preview_server import list_preview_files, resolve_preview_asset, save_preview_draft
+from tools.local_qwen_coder.studio_vlm_helper import get_studio_vlm_helper
 from core_mini_engine.F28_hf_coder_mcp_agent import get_mcp_agent, _truncate_obs
 from core_mini_engine.F29_hf_coder_codebase_index import index_directory
 WEB_UI_PATH = Path(__file__).resolve().parent / 'web_ui' / 'index.html'
@@ -276,7 +277,7 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(html)
                 return
-        if path in ("/web_ui/preview_canvas.css", "/web_ui/preview_canvas.js"):
+        if path in ("/web_ui/preview_canvas.css", "/web_ui/preview_canvas.js", "/web_ui/studio_vlm.js"):
             asset_p = Path(__file__).resolve().parent / path.lstrip("/")
             if asset_p.is_file():
                 body = asset_p.read_bytes()
@@ -336,7 +337,7 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0].rstrip("/")
-        if path in ("/api/chat", "/api/plan", "/api/agent", "/api/agent_stream", "/api/index", "/api/preview_write"):
+        if path in ("/api/chat", "/api/plan", "/api/agent", "/api/agent_stream", "/api/index", "/api/preview_write", "/api/vlm"):
             try:
                 length = int(self.headers.get("Content-Length") or "0")
                 req_ui = json.loads((self.rfile.read(length) if length > 0 else b"{}").decode("utf-8"))
@@ -354,6 +355,21 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
                     self._send_json(200, {"ok": True, "path": saved_rel})
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            if path == "/api/vlm":
+                img_b64 = str(req_ui.get("image_b64") or "").strip()
+                if not img_b64:
+                    self._send_json(400, {"ok": False, "error": "Tiada gambar dibekalkan."})
+                    return
+                v_prompt = str(req_ui.get("prompt") or "").strip()
+                max_dim = max(128, min(512, int(req_ui.get("max_dim") or 512)))
+                print(f"[{_now_str()}] WEB-VLM max_dim={max_dim} has_prompt={bool(v_prompt)}", flush=True)
+                v_res = get_studio_vlm_helper().analyze_image(
+                    image_source=img_b64,
+                    user_prompt=v_prompt,
+                    max_dim_px=max_dim,
+                )
+                self._send_json(200, v_res)
                 return
             if path == "/api/index":
                 sub = str(req_ui.get("folder") or "core_mini_engine").strip()

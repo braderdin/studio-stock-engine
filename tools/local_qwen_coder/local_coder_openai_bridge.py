@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import uuid
@@ -105,24 +106,26 @@ def _trim_fake_turns(text: str) -> str:
 
 
 def _try_parse_openai_tool_call(text: str, valid_names: set) -> Tuple[str, str]:
-    """Kesan jika output model ialah JSON tool-call tunggal untuk Cline/Copilot."""
+    """Kesan JSON tool-call tunggal ATAU blok ```json ... ``` pertama dalam Markdown."""
+    candidates: List[str] = []
     stripped = text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 3:
-            stripped = "\n".join(lines[1:-1]).strip()
-    if not (stripped.startswith("{") and stripped.endswith("}")):
-        return "", ""
-    try:
-        obj = json.loads(stripped)
-    except Exception:
-        return "", ""
-    if not isinstance(obj, dict):
-        return "", ""
-    name = str(obj.get("tool_name") or obj.get("name") or "").strip()
-    args = obj.get("arguments")
-    if name in valid_names and isinstance(args, dict):
-        return name, json.dumps(args, ensure_ascii=False)
+    if (stripped.startswith("{") and stripped.endswith("}")) or (stripped.startswith("[") and stripped.endswith("]")):
+        candidates.append(stripped)
+    for m in re.finditer(r"```(?:json)?\s*([\[{][\s\S]*?[\]}])\s*```", text, flags=re.IGNORECASE):
+        candidates.append(m.group(1).strip())
+    for raw in candidates:
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        items = obj if isinstance(obj, list) else ([obj] if isinstance(obj, dict) else [])
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("tool_name") or item.get("name") or "").strip()
+            args = item.get("arguments")
+            if name in valid_names and isinstance(args, dict):
+                return name, json.dumps(args, ensure_ascii=False)
     return "", ""
 
 
@@ -304,7 +307,7 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
         valid_tool_names = set()
         if raw_tools:
             tool_lines: List[str] = []
-            for t in raw_tools[:12]:
+            for t in raw_tools[:30]:
                 fn = t.get("function") if isinstance(t, dict) else None
                 if isinstance(fn, dict) and fn.get("name"):
                     t_name = str(fn["name"])

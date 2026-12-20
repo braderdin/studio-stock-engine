@@ -390,7 +390,7 @@ class CoderWorkerSlot:
                 n_ctx=n_ctx,
                 n_threads=threads,
                 n_threads_batch=threads,
-                n_batch=512,
+                n_batch=1024,
                 use_mmap=False,
                 verbose=False,
             )
@@ -401,7 +401,8 @@ class CoderWorkerSlot:
                     n_ctx=n_ctx,
                     n_threads=threads,
                     n_threads_batch=threads,
-                    n_batch=512,
+                    n_batch=1024,
+                    n_ubatch=512,
                     type_k=8,
                     type_v=8,
                     flash_attn=True,
@@ -414,14 +415,26 @@ class CoderWorkerSlot:
                     n_ctx=n_ctx,
                     n_threads=threads,
                     n_threads_batch=threads,
-                    n_batch=512,
+                    n_batch=1024,
                     use_mmap=False,
                     verbose=False,
                 )
 
+        self.ram_cache_enabled = False
+        if kind != "EMBED":
+            try:
+                from llama_cpp import LlamaRAMCache
+                if hasattr(self.model, "set_cache"):
+                    self.model.set_cache(LlamaRAMCache(capacity_bytes=2 * 1024 * 1024 * 1024))
+                    self.ram_cache_enabled = True
+            except Exception:
+                self.ram_cache_enabled = False
+
     def close(self) -> None:
         try:
             if getattr(self, "model", None) is not None:
+                if hasattr(self.model, "set_cache"):
+                    self.model.set_cache(None)
                 del self.model
         except Exception:
             pass

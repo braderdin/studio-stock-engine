@@ -51,6 +51,7 @@ DEFAULT_MODEL = "7b_q4"
 DEFAULT_MAX_TOKENS = 2048
 MAX_ALLOWED_TOKENS = 4096
 BRIDGE_CREATED_TS = int(time.time())
+_SESSION_EXECUTED_TOOLS: Dict[str, set] = {}
 
 
 def _now_str() -> str:
@@ -105,7 +106,7 @@ def _trim_fake_turns(text: str) -> str:
     return out.rstrip()
 
 
-def _try_parse_openai_tool_call(text: str, valid_names: set) -> Tuple[str, str]:
+def _try_parse_openai_tool_call(text: str, valid_names: set, skip_sigs: set | None = None) -> Tuple[str, str]:
     """Kesan JSON tool-call tunggal ATAU blok ```json ... ``` pertama dalam Markdown."""
     candidates: List[str] = []
     stripped = text.strip()
@@ -125,7 +126,10 @@ def _try_parse_openai_tool_call(text: str, valid_names: set) -> Tuple[str, str]:
             name = str(item.get("tool_name") or item.get("name") or "").strip()
             args = item.get("arguments")
             if name in valid_names and isinstance(args, dict):
-                return name, json.dumps(args, ensure_ascii=False)
+                args_str = json.dumps(args, ensure_ascii=False, sort_keys=True)
+                if skip_sigs and f"{name}:{args_str}" in skip_sigs:
+                    continue
+                return name, args_str
     return "", ""
 
 
@@ -302,6 +306,8 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream", False))
         raw_max_tok = req.get("max_tokens") or req.get("max_completion_tokens") or DEFAULT_MAX_TOKENS
         max_tokens = max(64, min(MAX_ALLOWED_TOKENS, int(raw_max_tok)))
+        if isinstance(req.get('tools'), list) and req.get('tools'):
+            max_tokens = min(max_tokens, 1024)
         system_prompt, user_prompt, msg_count = _normalize_messages(req.get("messages"))
         raw_tools = req.get("tools") if isinstance(req.get("tools"), list) else []
         valid_tool_names = set()
@@ -315,8 +321,8 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
                     tool_lines.append(f"- {t_name}: {str(fn.get('description') or '')[:120]}")
             if tool_lines:
                 system_prompt += (
-                    "\n\nIf you need to call a tool, respond ONLY with JSON: "
-                    '{"name": "<tool_name>", "arguments": {...}}. Available tools:\n'
+                    "\n\nCall ONLY ONE tool per turn (NO array, NO extra prose). Respond ONLY with JSON: "
+                    '{"name": "<tool_name>", "arguments": {...}}. Never repeat a completed tool call. Available tools:\n'
                     + "\n".join(tool_lines)
                 )
         if not user_prompt:
@@ -360,7 +366,12 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
             return
 
         text = _trim_fake_turns(str(res.get("text") or ""))
-        tool_call = _try_parse_openai_tool_call(text, valid_tool_names) if valid_tool_names else ("", "")
+        if reset_kv:
+            _SESSION_EXECUTED_TOOLS[session_id] = set()
+        seen_sigs = _SESSION_EXECUTED_TOOLS.setdefault(session_id, set())
+        tool_call = _try_parse_openai_tool_call(text, valid_tool_names, seen_sigs) if valid_tool_names else ("", "")
+        if tool_call[0]:
+            seen_sigs.add(f"{tool_call[0]}:{tool_call[1]}")
         p_tok = int(res.get("prompt_tokens") or 0)
         c_tok = int(res.get("completion_tokens") or 0)
         sm = res.get("space_metrics") or {}

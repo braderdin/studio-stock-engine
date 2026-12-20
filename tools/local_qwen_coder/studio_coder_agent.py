@@ -128,7 +128,7 @@ def _extract_error_files(obs_text: str, known_files: Set[str]) -> Set[str]:
     return hits
 
 
-def _format_obs_for_prompt(obs: Dict[str, Any], limit: int = 1800) -> str:
+def _format_obs_for_prompt(obs: Dict[str, Any], limit: int = 6000) -> str:
     txt = json.dumps(obs, ensure_ascii=False)
     if len(txt) <= limit:
         return txt
@@ -153,9 +153,9 @@ class StudioCoderAgent:
         self.max_steps = max(1, min(30, int(max_steps)))
         self.refresh_interval = max(5, int(refresh_interval))
         if coder_engine is None:
-            from core_mini_engine.F24_hf_qwen_coder_engine import get_qwen_coder_engine
-            coder_engine = get_qwen_coder_engine()
-        self.coder = coder_engine
+            from core_mini_engine.F24_hf_qwen_coder_engine import get_mini_coder_engine
+            coder_engine = get_mini_coder_engine()
+        self.coder: Any = coder_engine
         self.system_prompt = build_studio_system_prompt()
 
     def iter_task_steps(
@@ -232,25 +232,24 @@ class StudioCoderAgent:
                     "Do NOT rewrite or re-read files already listed in 'Files written' unless they are in 'Files with reported errors'."
                 )
             else:
-                compact_goal = user_task[:600] + ("..." if len(user_task) > 600 else "")
                 u_prompt = (
-                    f"Task summary: {compact_goal}\n\n"
+                    f"FULL USER TASK:\n{user_task}\n\n"
                     f"{progress_block}"
                     f"Recent steps: {', '.join(action_log[-8:])}\n"
                     f"Previous tool result:\n{last_obs_text}\n\n"
                     "Choose the SINGLE best next tool call. "
                     "If pending target files remain, call write_new_file for the NEXT pending file NOW. "
-                    "If all files are written, run check_python_syntax or run_pytest. "
-                    "Call finish ONLY after verification passes."
+                    "If all files are written: for .py files run check_python_syntax or run_pytest; "
+                    "for HTML/CSS/JS-only tasks call finish(summary=...) directly."
                 )
 
             gen = self.coder.generate_json_strict(
                 user_prompt=u_prompt,
                 system_prompt=self.system_prompt,
-                preset_code="C1_BUGFIX_STRICT",
+                preset_code="C3_REFACTOR_PRO" if self.model == "7b_q8" else "C2_WRITE_CODE",
                 model=self.model,
                 n_ctx=self.n_ctx,
-                max_tokens=1024,
+                max_tokens=4096,
                 session_id=sid,
                 reset_kv=(step_idx == 1),
                 max_json_retries=2,
@@ -286,17 +285,12 @@ class StudioCoderAgent:
                     and action_sigs[-2] == call_sig
                     and Path(action_sigs[-1].split("|", 1)[1]).name == Path(norm_path).name
                 )
-                if is_already_written and not has_err:
-                    next_hint = (
-                        f"Create the next pending file ({pending_bases[0]}) with write_new_file."
-                        if pending_bases
-                        else "Run check_python_syntax or run_pytest now."
-                    )
-                    blocked_msg = (
-                        f"BLOCKED (anti-loop): '{norm_path}' is already written and has NO reported error. "
-                        f"Do NOT call {t_name} on it again. {next_hint}"
-                    )
-                elif is_repeat_aa or is_ping_pong:
+                is_triple_repeat = (
+                    len(action_sigs) >= 2
+                    and action_sigs[-1] == call_sig
+                    and action_sigs[-2] == call_sig
+                )
+                if is_triple_repeat:
                     next_hint = (
                         f"Start writing '{pending_bases[0]}' with write_new_file."
                         if pending_bases
@@ -349,11 +343,11 @@ class StudioCoderAgent:
             action_log.append(f"{t_name}({norm_path or '...'})={'OK' if ok else 'FAIL'}")
             last_obs_text = obs_str
 
-            meta = gen.get("meta") if isinstance(gen.get("meta"), dict) else {}
-            prompt_tok = meta.get("prompt_tokens") or gen.get("prompt_tokens")
-            comp_tok = meta.get("completion_tokens") or gen.get("completion_tokens")
-            kv_reset_flag = bool(meta.get("kv_reset", step_idx == 1))
-            infer_sec = round(float(meta.get("infer_sec") or gen.get("elapsed_sec") or exec_sec), 3)
+            sm = gen.get("space_metrics") if isinstance(gen.get("space_metrics"), dict) else {}
+            prompt_tok = int(gen.get("prompt_tokens") or 0)
+            comp_tok = int(gen.get("completion_tokens") or 0)
+            kv_reset_flag = bool(gen.get("kv_was_reset", step_idx == 1))
+            infer_sec = round(float(sm.get("infer_sec") or gen.get("elapsed_sec") or exec_sec), 3)
 
             if t_name in WEB_TOOL_NAMES:
                 preview = str(t_args.get("query") or t_args.get("url") or "")[:180]
@@ -370,11 +364,13 @@ class StudioCoderAgent:
                 "max_steps": limit_steps,
                 "tool_name": t_name,
                 "ok": ok,
+                "reason": thought,
+                "summary": preview,
                 "thought": thought,
                 "preview": preview,
                 "infer_sec": infer_sec,
-                "prompt_tokens": prompt_tok,
-                "completion_tokens": comp_tok,
+                "p_tok": prompt_tok,
+                "c_tok": comp_tok,
                 "kv_reset": kv_reset_flag,
                 "refresh": is_refresh,
             }
@@ -382,12 +378,13 @@ class StudioCoderAgent:
             if finished:
                 break
 
+        done_text = final_summary or ("Tamat had langkah tanpa finish." if not finished else "Selesai.")
         yield {
             "type": "done",
             "finished": finished,
-            "steps": len(action_log),
+            "steps_taken": len(action_log),
             "elapsed_sec": round(time.perf_counter() - t0, 2),
-            "summary": final_summary or ("Tamat had langkah tanpa finish." if not finished else "Selesai."),
+            "final_summary": done_text,
             "written_files": written_files,
             "pytest_passed": pytest_passed,
         }

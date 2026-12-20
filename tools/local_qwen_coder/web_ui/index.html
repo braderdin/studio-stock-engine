@@ -40,6 +40,7 @@
     .send-btn { background:var(--accent); color:#0b1220; font-weight:700; cursor:pointer; border:none; border-radius:10px; }
     .send-btn:disabled { opacity:0.5; cursor:not-allowed; }
   </style>
+  <link rel="stylesheet" href="/web_ui/preview_canvas.css" />
 </head>
 <body>
   <aside>
@@ -219,6 +220,9 @@
                   `<span style="color:var(--muted);">${escapeHtml(evt.reason || "")}</span>` +
                   (evt.summary ? `<br/><span>${escapeHtml(evt.summary)}</span>` : "");
                 listEl.appendChild(card);
+                if (window.StudioCanvas && evt.ok && ["write_new_file","replace_lines","apply_patch"].includes(evt.tool_name)) {
+                  window.StudioCanvas.notifyFileChange(evt.summary || evt.preview || "");
+                }
               } else if (evt.type === "error") {
                 if (thinkingCard) { thinkingCard.remove(); thinkingCard = null; }
                 const card = document.createElement("div");
@@ -265,5 +269,6 @@
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); }
     });
   </script>
+  <script src="/web_ui/preview_canvas.js"></script>
 </body>
 </html>

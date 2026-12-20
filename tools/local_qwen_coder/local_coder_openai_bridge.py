@@ -42,6 +42,7 @@ if str(ROOT_DIR) not in sys.path:
 from core_mini_engine.F24_hf_qwen_coder_engine import get_mini_coder_engine
 from core_mini_engine.F27_hf_coder_tools_registry import VALID_TOOL_NAMES, execute_tool
 from tools.local_qwen_coder.studio_coder_agent import StudioCoderAgent
+from tools.local_qwen_coder.studio_preview_server import list_preview_files, resolve_preview_asset, save_preview_draft
 from core_mini_engine.F28_hf_coder_mcp_agent import get_mcp_agent, _truncate_obs
 from core_mini_engine.F29_hf_coder_codebase_index import index_directory
 WEB_UI_PATH = Path(__file__).resolve().parent / 'web_ui' / 'index.html'
@@ -275,6 +276,36 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(html)
                 return
+        if path in ("/web_ui/preview_canvas.css", "/web_ui/preview_canvas.js"):
+            asset_p = Path(__file__).resolve().parent / path.lstrip("/")
+            if asset_p.is_file():
+                body = asset_p.read_bytes()
+                ctype = "text/css; charset=utf-8" if path.endswith(".css") else "application/javascript; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+        if path == "/api/preview_files":
+            self._send_json(200, {"ok": True, "files": list_preview_files(ROOT_DIR)})
+            return
+        if path.startswith("/preview/"):
+            rel_preview = path[len("/preview/"):]
+            try:
+                target_p, ctype = resolve_preview_asset(ROOT_DIR, rel_preview)
+                body = target_p.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            except Exception as exc:
+                self._send_json(404, {"ok": False, "error": str(exc)})
+                return
         if path in ("/health", "/v1/health"):
             self._send_json(200, {
                 "ok": True,
@@ -305,12 +336,24 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0].rstrip("/")
-        if path in ("/api/chat", "/api/plan", "/api/agent", "/api/agent_stream", "/api/index"):
+        if path in ("/api/chat", "/api/plan", "/api/agent", "/api/agent_stream", "/api/index", "/api/preview_write"):
             try:
                 length = int(self.headers.get("Content-Length") or "0")
                 req_ui = json.loads((self.rfile.read(length) if length > 0 else b"{}").decode("utf-8"))
             except Exception as exc:
                 self._send_json(400, {"ok": False, "error": f"JSON tidak sah: {exc}"})
+                return
+            if path == "/api/preview_write":
+                try:
+                    saved_rel = save_preview_draft(
+                        ROOT_DIR,
+                        code=str(req_ui.get("code") or ""),
+                        lang=str(req_ui.get("lang") or "html"),
+                        rel_path=str(req_ui.get("rel_path") or "qwen_coder_exp/qwen_sandbox_exp/canvas_draft.html"),
+                    )
+                    self._send_json(200, {"ok": True, "path": saved_rel})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
                 return
             if path == "/api/index":
                 sub = str(req_ui.get("folder") or "core_mini_engine").strip()

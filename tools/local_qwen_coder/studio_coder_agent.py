@@ -17,6 +17,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Set
 
+from tools.local_qwen_coder.studio_web_tools import (
+    WEB_TOOL_NAMES,
+    WEB_TOOL_SCHEMAS,
+    execute_web_tool,
+)
 from core_mini_engine.F27_hf_coder_tools_registry import (
     DEFAULT_REPO_ROOT,
     STANDARD_MODEL_N_CTX,
@@ -32,6 +37,10 @@ def build_studio_system_prompt() -> str:
         desc = sch.get("description", "")
         args = sch.get("parameters") or sch.get("args") or {}
         tool_lines.append(f"- {name}: {desc} | arguments={json.dumps(args, ensure_ascii=False)}")
+    for sch in WEB_TOOL_SCHEMAS:
+        tool_lines.append(
+            f"- {sch['name']}: {sch['description']} | arguments={json.dumps(sch['parameters'], ensure_ascii=False)}"
+        )
     tools_block = "\n".join(tool_lines)
 
     return f"""You are a disciplined, zero-hallucination autonomous software engineer executing real tool calls inside a local repository.
@@ -57,6 +66,9 @@ WORKFLOW RULES (APPLY TO ALL USER TASKS):
 3. VERIFICATION:
    - After all requested files exist, run `check_python_syntax` on each `.py` file (or run `run_pytest` on the test suite if tests are requested).
    - If any syntax check or pytest run fails, fix ONLY the failing file(s) reported in the error output, then re-verify.
+3b. WEB RESEARCH (WHEN NEEDED):
+   - If unsure about a library API, version, error message, or external concept, call `web_search(query)` first, then `fetch_webpage(url)` or `http_get(url)` on the best result.
+   - Cite any URLs you relied on inside your final `finish(summary=...)`.
 4. COMPLETION:
    - Call `finish(summary="...")` ONLY after every requested file is created/updated and verification succeeds.
 
@@ -298,6 +310,8 @@ class StudioCoderAgent:
             t_exec = time.perf_counter()
             if blocked_msg:
                 obs = {"ok": False, "error": blocked_msg}
+            elif t_name in WEB_TOOL_NAMES:
+                obs = execute_web_tool(t_name, t_args)
             else:
                 obs = execute_tool(t_name, t_args, repo_root=self.repo_root)
             exec_sec = round(time.perf_counter() - t_exec, 3)
@@ -341,7 +355,12 @@ class StudioCoderAgent:
             kv_reset_flag = bool(meta.get("kv_reset", step_idx == 1))
             infer_sec = round(float(meta.get("infer_sec") or gen.get("elapsed_sec") or exec_sec), 3)
 
-            preview = norm_path or str(obs.get("summary") or obs.get("error") or obs.get("hint") or "")[:180]
+            if t_name in WEB_TOOL_NAMES:
+                preview = str(t_args.get("query") or t_args.get("url") or "")[:180]
+                if ok and t_name == "web_search":
+                    preview = f"{preview} ({obs.get('count', 0)} hasil)"
+            else:
+                preview = norm_path or str(obs.get("summary") or obs.get("error") or obs.get("hint") or "")[:180]
             if not ok and obs.get("error"):
                 preview = str(obs.get("error"))[:240]
 

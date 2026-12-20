@@ -40,32 +40,32 @@ STANDARD_MODEL_N_CTX: Dict[str, int] = {
 TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "tool_name": "read_file",
-        "args": {"path": "str", "start_line": "int (1-based)", "end_line": "int (max +200 lines)"},
+        "arguments": {"path": "str", "start_line": "int (1-based)", "end_line": "int (max +200 lines)"},
         "desc": "Read a small slice of a file inside the repository.",
     },
     {
         "tool_name": "apply_patch",
-        "args": {"path": "str", "old_text": "str (exact unique snippet)", "new_text": "str"},
+        "arguments": {"path": "str", "old_text": "str (exact unique snippet)", "new_text": "str"},
         "desc": "Replace an exact unique text block inside a file.",
     },
     {
         "tool_name": "check_python_syntax",
-        "args": {"path": "str"},
+        "arguments": {"path": "str"},
         "desc": "Run ast.parse and py_compile on a Python file.",
     },
     {
         "tool_name": "run_pytest",
-        "args": {"test_path": "str", "timeout_sec": "int (optional, default 30)"},
+        "arguments": {"test_path": "str", "timeout_sec": "int (optional, default 30)"},
         "desc": "Execute pytest on a specific test file inside the repo.",
     },
     {
         "tool_name": "search_code_index",
-        "args": {"query": "str", "top_k": "int (optional, default 3)"},
+        "arguments": {"query": "str", "top_k": "int (optional, default 3)"},
         "desc": "Semantic search via local SQLite qwen3_embed index (F29).",
     },
     {
         "tool_name": "finish",
-        "args": {"summary": "str"},
+        "arguments": {"summary": "str"},
         "desc": "Complete the task and return a concise final summary.",
     },
 ]
@@ -95,7 +95,7 @@ def tool_read_file(
 ) -> Dict[str, Any]:
     fp = _safe_resolve_path(path, repo_root)
     if not fp.is_file():
-        return {"ok": False, "error": f"Fail tidak dijumpai: {path}"}
+        return {"ok": False, "error": f"File not found: {path}"}
 
     all_lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
     total = len(all_lines)
@@ -131,14 +131,14 @@ def tool_apply_patch(
 ) -> Dict[str, Any]:
     fp = _safe_resolve_path(path, repo_root)
     if not fp.is_file():
-        return {"ok": False, "error": f"Fail tidak dijumpai: {path}"}
+        return {"ok": False, "error": f"File not found: {path}"}
     if not old_text:
         return {"ok": False, "error": "old_text tidak boleh kosong."}
 
     src = fp.read_text(encoding="utf-8")
     count = src.count(old_text)
     if count == 0:
-        return {"ok": False, "error": "old_text tidak dijumpai dalam fail."}
+        return {"ok": False, "error": "old_text not found in file."}
     if count > 1:
         return {"ok": False, "error": f"old_text tidak unik (jumpa {count} kali). Beri konteks baris lebih spesifik."}
 
@@ -159,7 +159,7 @@ def tool_check_python_syntax(
 ) -> Dict[str, Any]:
     fp = _safe_resolve_path(path, repo_root)
     if not fp.is_file():
-        return {"ok": False, "error": f"Fail tidak dijumpai: {path}"}
+        return {"ok": False, "error": f"File not found: {path}"}
     src = fp.read_text(encoding="utf-8", errors="replace")
     try:
         ast.parse(src, filename=str(fp))
@@ -197,7 +197,7 @@ def tool_run_pytest(
     root = (repo_root or DEFAULT_REPO_ROOT).resolve()
     fp = _safe_resolve_path(test_path, root)
     if not fp.exists():
-        return {"ok": False, "error": f"Fail/folder ujian tidak dijumpai: {test_path}"}
+        return {"ok": False, "error": f"Test path not found: {test_path}"}
 
     timeout = max(5, min(120, int(timeout_sec or 30)))
     try:

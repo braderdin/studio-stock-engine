@@ -52,7 +52,8 @@ def build_mcp_system_prompt() -> str:
         "Rules:\n"
         "1. Read only the small line range you need with read_file before editing.\n"
         "2. After apply_patch, ALWAYS verify with check_python_syntax and/or run_pytest.\n"
-        "3. Call finish ONLY after verification succeeds (or if blocked).\n\n"
+        "3. Call finish ONLY after verification succeeds (or if blocked).\n"
+        'Example: {"tool_name": "read_file", "arguments": {"path": "app.py", "start_line": 1, "end_line": 50}, "reason": "Inspect code"}\n\n'
         f"Available tools:\n{schemas}"
     )
 
@@ -78,6 +79,9 @@ def _try_log_to_f26(
         fn = vault.record_error_fix
         params = set(inspect.signature(fn).parameters.keys())
         candidate_kwargs: Dict[str, Any] = {
+            "language": "python",
+            "root_cause": task[:1000],
+            "fixed_code": summary[:1000],
             "error_text": task[:1000],
             "fix_text": summary[:1000],
             "model_used": model_alias,
@@ -164,7 +168,12 @@ class MiniCoderMcpAgent:
 
             decision = gen["data"]
             tool_name = str(decision.get("tool_name") or "").strip()
-            tool_args = decision.get("arguments") if isinstance(decision.get("arguments"), dict) else {}
+            if isinstance(decision.get("arguments"), dict) and decision["arguments"]:
+                tool_args = decision["arguments"]
+            elif isinstance(decision.get("args"), dict) and decision["args"]:
+                tool_args = decision["args"]
+            else:
+                tool_args = {k: v for k, v in decision.items() if k not in {"tool_name", "reason", "arguments", "args"}}
             reason = str(decision.get("reason") or "").strip()
 
             if tool_name not in VALID_TOOL_NAMES:

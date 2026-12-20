@@ -1,0 +1,53 @@
+name: "Z86 - Sync Qwen2.5-Coder & Embedding GGUF Models to HF Vault"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Nama repo model sasaran di Hugging Face"
+        required: true
+        default: "braderdin007/qwen2.5-coder-engine-gguf"
+        type: string
+      dry_run:
+        description: "Ujian pengesahan sahaja (tanpa muat naik fail)"
+        required: false
+        default: false
+        type: boolean
+      force_overwrite:
+        description: "Timpa semula fail jika sudah wujud dalam repo"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  sync-qwen-coder-engine-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+
+      - name: "2. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "3. Pasang huggingface_hub (hf-xet)"
+        run: pip install -q "huggingface-hub>=0.28.0"
+
+      - name: "4. Segerak 6 Model GGUF (Coder + Embedding) ke Repo Sasaran"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
+        run: |
+          ARGS="--target-repo \"$TARGET_REPO\""
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "$FORCE_OVERWRITE" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          eval python3 tools/Z86_sync_qwen_coder_engine_vault.py $ARGS

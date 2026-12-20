@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Qwen2.5-Coder Local Studio</title>
+  <style>
+    :root {
+      --bg:#0d1117; --panel:#161b22; --card:#1f2630; --border:#30363d;
+      --text:#e6edf3; --muted:#8b949e; --accent:#38bdf8; --ok:#22c55e; --err:#ef4444; --warn:#f59e0b; --user:#1e3a5f;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); height:100vh; display:grid; grid-template-columns:275px 1fr; }
+    aside { background:var(--panel); border-right:1px solid var(--border); padding:16px; display:flex; flex-direction:column; gap:13px; overflow-y:auto; }
+    .brand { font-weight:700; font-size:16px; color:var(--accent); }
+    .sub { font-size:12px; color:var(--muted); margin-top:2px; }
+    label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+    select, input[type="number"], input[type="text"], button { width:100%; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); padding:8px 10px; font-size:13px; }
+    .mode-group { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+    .mode-btn { cursor:pointer; font-weight:600; padding:8px 4px; font-size:12px; }
+    .mode-btn.active { background:var(--accent); color:#0b1220; border-color:var(--accent); }
+    .btn-sec { cursor:pointer; background:#212a36; }
+    .btn-sec:hover { border-color:var(--accent); }
+    .status-box { margin-top:auto; background:var(--card); border:1px solid var(--border); border-radius:8px; padding:10px; font-size:12px; color:var(--muted); line-height:1.5; }
+    main { display:flex; flex-direction:column; height:100vh; overflow:hidden; }
+    header { padding:12px 20px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; background:var(--panel); }
+    #chat { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:14px; }
+    .msg { max-width:85%; padding:12px 15px; border-radius:12px; line-height:1.5; font-size:14px; white-space:pre-wrap; word-wrap:break-word; }
+    .msg.user { align-self:flex-end; background:var(--user); border:1px solid #2c5282; }
+    .msg.bot { align-self:flex-start; background:var(--card); border:1px solid var(--border); width:min(820px,85%); }
+    .meta { font-size:11px; color:var(--muted); margin-top:8px; }
+    pre { background:#0b0f14; border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; font-size:12.5px; position:relative; margin:8px 0; }
+    .copy-btn { position:absolute; top:6px; right:6px; width:auto; padding:3px 8px; font-size:11px; cursor:pointer; background:#1f2937; }
+    .step-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+    .step-card { background:#111722; border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:12px; font-family:ui-monospace,monospace; }
+    .step-card.thinking { border-color:var(--warn); color:var(--warn); }
+    .ok { color:var(--ok); } .err { color:var(--err); }
+    footer { padding:14px 20px; border-top:1px solid var(--border); background:var(--panel); display:grid; grid-template-columns:1fr 110px; gap:10px; }
+    textarea { width:100%; resize:none; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); padding:10px 12px; font-size:14px; height:56px; font-family:inherit; }
+    .send-btn { background:var(--accent); color:#0b1220; font-weight:700; cursor:pointer; border:none; border-radius:10px; }
+    .send-btn:disabled { opacity:0.5; cursor:not-allowed; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <div class="brand">⚡ Qwen2.5-Coder Studio</div>
+      <div class="sub">HF Space: braderdin007/mini-engine</div>
+    </div>
+    <div>
+      <label>Mod Operasi</label>
+      <div class="mode-group">
+        <button id="mChat" class="mode-btn" onclick="setMode('chat')">Chat</button>
+        <button id="mPlan" class="mode-btn" onclick="setMode('plan')">Plan</button>
+        <button id="mAct" class="mode-btn active" onclick="setMode('act')">Act MCP</button>
+      </div>
+    </div>
+    <div>
+      <label for="modelSel">Model</label>
+      <select id="modelSel">
+        <option value="7b_q4" selected>7b_q4 (Pantas - 16K)</option>
+        <option value="7b_q8">7b_q8 (Pro - 16K)</option>
+        <option value="3b_q8">3b_q8 (Ringkasan - 8K)</option>
+        <option value="1.5b_q8">1.5b_q8 (Router - 8K)</option>
+      </select>
+    </div>
+    <div id="agentOpts">
+      <label for="maxSteps">Max Langkah Act MCP (1–20)</label>
+      <input id="maxSteps" type="number" min="1" max="20" value="15" />
+    </div>
+    <div><button class="btn-sec" onclick="resetSession()">🔄 Sesi Baru (Reset KV)</button></div>
+    <hr style="border:0;border-top:1px solid var(--border);width:100%;" />
+    <div>
+      <label for="indexDir">Indeks Kod Semantik (F29 / qwen3_embed)</label>
+      <input id="indexDir" type="text" value="qwen_coder_exp/qwen_sandbox_exp" />
+      <button class="btn-sec" style="margin-top:6px;" onclick="runIndex()">🗂️ Indeks Folder Sekarang</button>
+    </div>
+    <div class="status-box" id="statusBox">Sesi: <span id="sidText">-</span><br/>Mod: Act MCP (live step stream)</div>
+  </aside>
+  <main>
+    <header>
+      <strong id="headerTitle">Mod Act MCP — Live Step-by-Step (F28 + F27 + F29)</strong>
+      <span id="timerLabel" style="font-size:12px;color:var(--muted);">Sedia</span>
+    </header>
+    <div id="chat">
+      <div class="msg bot">Sedia bang! Mod lalai sekarang ialah <b>Act MCP</b> — setiap langkah (<code>berfikir → write_new_file / replace_lines → check_python_syntax → run_pytest → finish</code>) akan dipaparkan <b>secara langsung satu demi satu</b> tanpa menunggu semua siap sekali gus. Guna <b>Plan</b> dahulu jika mahu rangka ringkas tanpa ubah fail.</div>
+    </div>
+    <footer>
+      <textarea id="prompt" placeholder="Taip arahan... (Enter hantar, Shift+Enter baris baru)"></textarea>
+      <button id="sendBtn" class="send-btn" onclick="sendMsg()">Hantar</button>
+    </footer>
+  </main>
+  <script>
+    let mode = "act";
+    let sessionId = "studio_" + Date.now();
+    let isFirstTurn = true;
+    let timerHandle = null;
+    const chatEl = document.getElementById("chat");
+    const promptEl = document.getElementById("prompt");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusBox = document.getElementById("statusBox");
+    const timerLabel = document.getElementById("timerLabel");
+    document.getElementById("sidText").textContent = sessionId;
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById("mChat").classList.toggle("active", m === "chat");
+      document.getElementById("mPlan").classList.toggle("active", m === "plan");
+      document.getElementById("mAct").classList.toggle("active", m === "act");
+      document.getElementById("agentOpts").style.display = m === "act" ? "block" : "none";
+      const titles = {
+        chat: "Mod Chat Pantas (F24)",
+        plan: "Mod Plan — Rangka Ringkas Tanpa Ubah Fail",
+        act: "Mod Act MCP — Live Step-by-Step (F28 + F27 + F29)"
+      };
+      document.getElementById("headerTitle").textContent = titles[m];
+    }
+
+    function resetSession() {
+      sessionId = "studio_" + Date.now();
+      isFirstTurn = true;
+      statusBox.innerHTML = `Sesi: <span>${sessionId}</span><br/>Status: Sesi baru (KV reset)`;
+      chatEl.innerHTML = '<div class="msg bot">Sesi baru dimulakan. KV cache akan direset pada mesej seterusnya.</div>';
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    }
+
+    function renderText(text) {
+      return escapeHtml(text || "").replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        const id = "cb_" + Math.random().toString(36).slice(2, 9);
+        return `<pre><button class="copy-btn" onclick="copyCode('${id}')">Copy</button><code id="${id}">${code}</code></pre>`;
+      });
+    }
+
+    function copyCode(id) {
+      const el = document.getElementById(id);
+      if (el) navigator.clipboard.writeText(el.innerText);
+    }
+
+    function appendMsg(role, html) {
+      const d = document.createElement("div");
+      d.className = "msg " + role;
+      d.innerHTML = html;
+      chatEl.appendChild(d);
+      chatEl.scrollTop = chatEl.scrollHeight;
+      return d;
+    }
+
+    function startTimer() {
+      const t0 = Date.now();
+      timerLabel.textContent = "Memproses... 0s";
+      timerHandle = setInterval(() => {
+        timerLabel.textContent = `Memproses... ${((Date.now()-t0)/1000).toFixed(0)}s`;
+      }, 500);
+    }
+
+    function stopTimer(txt) { clearInterval(timerHandle); timerLabel.textContent = txt; }
+
+    async function runIndex() {
+      const folder = document.getElementById("indexDir").value.trim();
+      startTimer();
+      try {
+        const r = await fetch("/api/index", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({folder}) });
+        const data = await r.json();
+        stopTimer(data.ok ? `Indeks siap (${data.elapsed_sec}s)` : "Indeks gagal");
+        appendMsg("bot", `<b>Indeks F29 (qwen3_embed)</b><br/>` + renderText("```json\n" + JSON.stringify(data, null, 2) + "\n```"));
+      } catch (e) { stopTimer("Ralat"); appendMsg("bot", `<span class="err">${escapeHtml(e)}</span>`); }
+    }
+
+    async function sendMsg() {
+      const text = promptEl.value.trim();
+      if (!text || sendBtn.disabled) return;
+      const model = document.getElementById("modelSel").value;
+      promptEl.value = "";
+      sendBtn.disabled = true;
+      appendMsg("user", escapeHtml(text));
+      const box = appendMsg("bot", "<i>Menghubungi HF Space...</i>");
+      startTimer();
+
+      try {
+        if (mode === "act") {
+          const maxSteps = parseInt(document.getElementById("maxSteps").value || "15", 10);
+          box.innerHTML = `<b>Act MCP Live</b><div class="step-list" id="liveSteps"></div><div class="meta" id="liveMeta">Memulakan...</div>`;
+          const listEl = box.querySelector("#liveSteps");
+          const metaEl = box.querySelector("#liveMeta");
+          let thinkingCard = null;
+
+          const r = await fetch("/api/agent_stream", {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({model, prompt:text, session_id:sessionId, max_steps:maxSteps})
+          });
+          const reader = r.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+
+          while (true) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, {stream:true});
+            const parts = buf.split("\n\n");
+            buf = parts.pop();
+            for (const part of parts) {
+              if (!part.startsWith("data: ")) continue;
+              const evt = JSON.parse(part.slice(6));
+              if (evt.type === "thinking") {
+                thinkingCard = document.createElement("div");
+                thinkingCard.className = "step-card thinking";
+                thinkingCard.textContent = `⏳ Step ${evt.step}/${evt.max_steps}: sedang berfikir & memilih alat...`;
+                listEl.appendChild(thinkingCard);
+              } else if (evt.type === "step") {
+                if (thinkingCard) { thinkingCard.remove(); thinkingCard = null; }
+                const card = document.createElement("div");
+                card.className = "step-card";
+                card.innerHTML = `<b>Step ${evt.step}: ${escapeHtml(evt.tool_name)}</b> ` +
+                  `<span class="${evt.ok?'ok':'err'}">${evt.ok?'OK':'FAIL'}</span> ` +
+                  `(${evt.infer_sec ?? '-'}s | P:${evt.p_tok ?? 0}/C:${evt.c_tok ?? 0} | kv_reset=${evt.kv_reset})<br/>` +
+                  `<span style="color:var(--muted);">${escapeHtml(evt.reason || "")}</span>` +
+                  (evt.summary ? `<br/><span>${escapeHtml(evt.summary)}</span>` : "");
+                listEl.appendChild(card);
+              } else if (evt.type === "error") {
+                if (thinkingCard) { thinkingCard.remove(); thinkingCard = null; }
+                const card = document.createElement("div");
+                card.className = "step-card err";
+                card.textContent = `❌ Step ${evt.step}: ${evt.error}`;
+                listEl.appendChild(card);
+              } else if (evt.type === "done") {
+                if (thinkingCard) { thinkingCard.remove(); thinkingCard = null; }
+                stopTimer(`Siap ${evt.elapsed_sec}s`);
+                metaEl.innerHTML = `<b>${evt.finished ? 'SELESAI' : 'TAMAT'}</b> | langkah=${evt.steps_taken} | masa=${evt.elapsed_sec}s<br/>${escapeHtml(evt.final_summary)}`;
+                statusBox.innerHTML = `Sesi: <span>${sessionId}</span><br/>Act MCP: ${evt.steps_taken} langkah (${evt.elapsed_sec}s)`;
+              }
+              chatEl.scrollTop = chatEl.scrollHeight;
+            }
+          }
+          isFirstTurn = false;
+        } else {
+          const endpoint = mode === "plan" ? "/api/plan" : "/api/chat";
+          const r = await fetch(endpoint, {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({model, prompt:text, session_id:sessionId, reset_kv:isFirstTurn})
+          });
+          const data = await r.json();
+          isFirstTurn = false;
+          stopTimer(`Siap ${data.elapsed_sec || 0}s`);
+          if (!data.ok) {
+            box.innerHTML = `<span class="err">Ralat: ${escapeHtml(data.error || "Gagal")}</span>`;
+          } else {
+            const sm = data.space_metrics || {};
+            box.innerHTML = renderText(data.text || "") +
+              `<div class="meta">mod=${mode} | model=${data.model_alias} | tokens=${data.prompt_tokens}/${data.completion_tokens} | infer=${sm.infer_sec}s | kv_reset=${data.kv_was_reset} | total=${data.elapsed_sec}s</div>`;
+          }
+        }
+      } catch (e) {
+        stopTimer("Ralat");
+        box.innerHTML = `<span class="err">Ralat sambungan: ${escapeHtml(e)}</span>`;
+      } finally {
+        sendBtn.disabled = false;
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+    }
+
+    promptEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg(); }
+    });
+  </script>
+</body>
+</html>

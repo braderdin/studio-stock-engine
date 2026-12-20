@@ -49,6 +49,11 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "desc": "Replace an exact unique text block inside a file.",
     },
     {
+        "tool_name": "write_new_file",
+        "arguments": {"path": "str", "content": "str"},
+        "desc": "Create a new file (or overwrite inside sandbox) and auto-create parent dirs.",
+    },
+    {
         "tool_name": "replace_lines",
         "arguments": {"path": "str", "start_line": "int (1-based)", "end_line": "int (inclusive)", "new_text": "str (full indented replacement)"},
         "desc": "Replace a line range by number from read_file (avoids whitespace mismatch).",
@@ -99,8 +104,29 @@ def tool_read_file(
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     fp = _safe_resolve_path(path, repo_root)
+    if fp.is_dir():
+        entries = sorted(p.name + ("/" if p.is_dir() else "") for p in fp.iterdir())
+        rel_dir = str(fp.relative_to((repo_root or DEFAULT_REPO_ROOT).resolve()))
+        if not entries:
+            return {
+                "ok": True,
+                "path": rel_dir,
+                "is_directory": True,
+                "entries": [],
+                "hint": "Directory is empty. Do NOT call read_file on this folder again. Use write_new_file(path, content) to create the requested files.",
+            }
+        return {
+            "ok": True,
+            "path": rel_dir,
+            "is_directory": True,
+            "entries": entries[:100],
+            "hint": "This is a directory listing. Call read_file on an existing file, or write_new_file to create a new file.",
+        }
     if not fp.is_file():
-        return {"ok": False, "error": f"File not found: {path}"}
+        return {
+            "ok": False,
+            "error": f"File not found: {path}. Do NOT repeat read_file for this missing file. If you need to create it, call write_new_file(path, content) now.",
+        }
 
     all_lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
     total = len(all_lines)
@@ -154,6 +180,24 @@ def tool_apply_patch(
         "path": str(fp.relative_to((repo_root or DEFAULT_REPO_ROOT).resolve())),
         "chars_before": len(src),
         "chars_after": len(updated),
+    }
+
+
+def tool_write_new_file(
+    path: str,
+    content: str,
+    *,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    fp = _safe_resolve_path(path, repo_root)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    text = str(content or "")
+    fp.write_text(text, encoding="utf-8")
+    return {
+        "ok": True,
+        "path": str(fp.relative_to((repo_root or DEFAULT_REPO_ROOT).resolve())),
+        "bytes_written": len(text.encode("utf-8")),
+        "total_lines": len(text.splitlines()),
     }
 
 
@@ -310,6 +354,11 @@ def execute_tool(
             path=str(args.get("path") or ""),
             old_text=str(args.get("old_text") or ""),
             new_text=str(args.get("new_text") or ""),
+            repo_root=repo_root,
+        ),
+        "write_new_file": lambda: tool_write_new_file(
+            path=str(args.get("path") or ""),
+            content=str(args.get("content") or ""),
             repo_root=repo_root,
         ),
         "replace_lines": lambda: tool_replace_lines(

@@ -29,6 +29,7 @@ import re
 import sys
 import time
 import uuid
+import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +40,11 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from core_mini_engine.F24_hf_qwen_coder_engine import get_mini_coder_engine
+from core_mini_engine.F27_hf_coder_tools_registry import VALID_TOOL_NAMES, execute_tool
+from tools.local_qwen_coder.studio_coder_agent import StudioCoderAgent
+from core_mini_engine.F28_hf_coder_mcp_agent import get_mcp_agent, _truncate_obs
+from core_mini_engine.F29_hf_coder_codebase_index import index_directory
+WEB_UI_PATH = Path(__file__).resolve().parent / 'web_ui' / 'index.html'
 
 # [PENANDA FUNGSI: BRIDGE_01_TETAPAN_MODEL_DAN_N_CTX]
 SUPPORTED_MODELS: Dict[str, int] = {
@@ -260,7 +266,16 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0].rstrip("/")
-        if path in ("", "/health", "/v1/health"):
+        if path in ("", "/index.html"):
+            if WEB_UI_PATH.is_file():
+                html = WEB_UI_PATH.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+        if path in ("/health", "/v1/health"):
             self._send_json(200, {
                 "ok": True,
                 "service": "local_coder_openai_bridge",
@@ -290,6 +305,99 @@ class OpenAIBridgeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0].rstrip("/")
+        if path in ("/api/chat", "/api/plan", "/api/agent", "/api/agent_stream", "/api/index"):
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                req_ui = json.loads((self.rfile.read(length) if length > 0 else b"{}").decode("utf-8"))
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": f"JSON tidak sah: {exc}"})
+                return
+            if path == "/api/index":
+                sub = str(req_ui.get("folder") or "core_mini_engine").strip()
+                target = (ROOT_DIR / sub).resolve()
+                try:
+                    target.relative_to(ROOT_DIR.resolve())
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "Folder di luar repo root."})
+                    return
+                res_idx = index_directory(target, repo_root=ROOT_DIR)
+                self._send_json(200, res_idx)
+                return
+            model_alias, n_ctx = _resolve_model(str(req_ui.get("model") or DEFAULT_MODEL))
+            prompt_txt = str(req_ui.get("prompt") or "").strip()
+            if not prompt_txt:
+                self._send_json(400, {"ok": False, "error": "Prompt kosong."})
+                return
+            sid = str(req_ui.get("session_id") or f"webstudio_{model_alias}").strip()
+            if path == "/api/plan":
+                t0_p = time.perf_counter()
+                print(f"[{_now_str()}] WEB-PLAN model={model_alias} sid={sid}", flush=True)
+                res_p = self.coder_engine.generate_code(
+                    user_prompt=prompt_txt,
+                    system_prompt=(
+                        "You are in PLAN mode. Do NOT output full code files yet. "
+                        "Produce a concise, numbered step-by-step plan listing exact file paths, "
+                        "key functions, edge cases, and pytest checks (max 150 words)."
+                    ),
+                    preset_code="C1_BUGFIX_STRICT",
+                    model=model_alias,
+                    n_ctx=n_ctx,
+                    max_tokens=512,
+                    session_id=sid,
+                    reset_kv=bool(req_ui.get("reset_kv", True)),
+                    task_tag="WEB_STUDIO_PLAN",
+                )
+                res_p["text"] = _trim_fake_turns(str(res_p.get("text") or ""))
+                res_p["elapsed_sec"] = round(time.perf_counter() - t0_p, 2)
+                self._send_json(200, res_p)
+                return
+            if path == "/api/agent_stream":
+                max_steps = max(1, min(30, int(req_ui.get("max_steps") or 20)))
+                print(f"[{_now_str()}] WEB-ACT-STREAM (StudioCoderAgent) model={model_alias} max_steps={max_steps} sid={sid}", flush=True)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self._send_cors_headers()
+                self.end_headers()
+
+                studio_agent = StudioCoderAgent(
+                    model=model_alias,
+                    repo_root=ROOT_DIR,
+                    max_steps=max_steps,
+                    coder_engine=self.coder_engine,
+                    refresh_interval=10,
+                )
+                for evt in studio_agent.iter_task_steps(prompt_txt, session_id=sid, max_steps=max_steps):
+                    self.wfile.write((f"data: {json.dumps(evt, ensure_ascii=False)}\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                return
+            if path == "/api/agent":
+                max_steps = max(1, min(20, int(req_ui.get("max_steps") or 15)))
+                print(f"[{_now_str()}] WEB-AGENT model={model_alias} max_steps={max_steps} sid={sid}", flush=True)
+                agent = get_mcp_agent(model=model_alias, repo_root=ROOT_DIR, max_steps=max_steps)
+                out_ag = agent.run_task(prompt_txt, session_id=sid, auto_log_dataset=False, verbose=True)
+                self._send_json(200, out_ag)
+                return
+            reset_kv = bool(req_ui.get("reset_kv", False))
+            preset = "C3_REFACTOR_PRO" if model_alias == "7b_q8" else ("C4_FAST_HELPER" if model_alias == "3b_q8" else ("C5_MICRO_ROUTER" if model_alias == "1.5b_q8" else "C2_WRITE_CODE"))
+            t0_c = time.perf_counter()
+            print(f"[{_now_str()}] WEB-CHAT model={model_alias} reset_kv={reset_kv} sid={sid}", flush=True)
+            res_c = self.coder_engine.generate_code(
+                user_prompt=prompt_txt,
+                system_prompt="You are a concise, helpful coding assistant. Reply clearly in the user's language.",
+                preset_code=preset,
+                model=model_alias,
+                n_ctx=n_ctx,
+                max_tokens=2048,
+                session_id=sid,
+                reset_kv=reset_kv,
+                task_tag="WEB_STUDIO_CHAT",
+            )
+            res_c["text"] = _trim_fake_turns(str(res_c.get("text") or ""))
+            res_c["elapsed_sec"] = round(time.perf_counter() - t0_c, 2)
+            self._send_json(200, res_c)
+            return
         if path not in ("/v1/chat/completions", "/chat/completions"):
             self._send_json(404, {"error": {"message": f"Endpoint tidak dijumpai: {path}", "type": "not_found"}})
             return
@@ -434,6 +542,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="Host lokal (default: 127.0.0.1).")
     parser.add_argument("--port", type=int, default=8787, help="Port lokal (default: 8787).")
     parser.add_argument("--dry-run", action="store_true", help="Semak konfigurasi & token tanpa buka server.")
+    parser.add_argument("--no-browser", action="store_true", help="Jangan buka browser secara automatik.")
     args = parser.parse_args()
 
     engine = get_mini_coder_engine()
@@ -454,6 +563,13 @@ def main() -> None:
     print(f"[{_now_str()}] Local Qwen2.5-Coder OpenAI Bridge AKTIF di http://{args.host}:{args.port}/v1", flush=True)
     print(f"[{_now_str()}] HF Token: {info['hf_token_configured']} ({info['hf_token_source']}) | Default Model: {DEFAULT_MODEL}", flush=True)
     print(f"[{_now_str()}] Tekan Ctrl+C untuk berhenti.", flush=True)
+    ui_url = f"http://{args.host}:{args.port}/"
+    print(f"[{_now_str()}] Web Studio UI: {ui_url}", flush=True)
+    if not args.no_browser:
+        try:
+            webbrowser.open(ui_url)
+        except Exception:
+            pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -238,3 +238,4 @@ tools/data/Z96_full_a01_to_a12_integration_test/
 data/C04/C05_shutterstock_state.json
 data/G_creative/G01_ss_www_state.json
 data/**/*_state.json
+qwen_coder_exp/qwen_sandbox_exp/

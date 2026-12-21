@@ -387,3 +387,94 @@ class CohereV2Client:
                 continue
 
         raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere gagal. Ralat terakhir: {last_err}")
+
+
+    def embed(
+        self,
+        model: str = "embed-v5.0-fast",
+        input_type: str = "search_document",
+        texts: Optional[List[str]] = None,
+        images: Optional[List[str]] = None,
+        inputs: Optional[List[Dict[str, Any]]] = None,
+        output_dimension: Optional[int] = None,
+        embedding_types: Optional[List[str]] = None,
+        truncate: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        priority: Optional[int] = None,
+        max_attempts: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": str(model or "embed-v5.0-fast"),
+            "input_type": str(input_type or "search_document"),
+        }
+        if texts is not None:
+            payload["texts"] = list(texts)
+        if images is not None:
+            payload["images"] = list(images)
+        if inputs is not None:
+            payload["inputs"] = list(inputs)
+        if not (texts or images or inputs):
+            raise ValueError("Sekurang-kurangnya satu daripada `texts`, `images`, atau `inputs` diperlukan.")
+        if output_dimension is not None:
+            payload["output_dimension"] = int(output_dimension)
+        if embedding_types is not None:
+            payload["embedding_types"] = list(embedding_types)
+        if truncate is not None:
+            payload["truncate"] = str(truncate)
+        if max_tokens is not None:
+            payload["max_tokens"] = int(max_tokens)
+        if priority is not None:
+            payload["priority"] = int(priority)
+
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        attempts_limit = int(max_attempts or max(1, min(getattr(self.router, "total_keys", 1), 8)))
+        tried: set = set()
+        attempt_logs: List[Dict[str, Any]] = []
+        last_err: Optional[Exception] = None
+
+        for attempt_no in range(1, attempts_limit + 1):
+            lease = self.router.acquire_key(exclude_indices=tried, apply_delay=True)
+            tried.add(lease.index)
+            t0 = time.monotonic()
+            req = urllib.request.Request(
+                "https://api.cohere.com/v2/embed",
+                data=body,
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {lease.api_key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-Client-Name": COHERE_CONFIG.client_name,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=COHERE_CONFIG.request_timeout_sec) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8"))
+                elapsed = round(time.monotonic() - t0, 3)
+                parsed.update({
+                    "model": payload["model"],
+                    "key_index": lease.index,
+                    "rr_counter": lease.rr_counter,
+                    "wait_applied_s": lease.wait_applied_s,
+                    "elapsed_s": elapsed,
+                    "attempts": attempt_no,
+                    "attempt_logs": attempt_logs,
+                })
+                return parsed
+            except urllib.error.HTTPError as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                err_body = e.read().decode("utf-8", errors="ignore")[:240]
+                code = int(e.code)
+                if code in TRANSIENT_FAILOVER_CODES or code in INVALID_KEY_CODES:
+                    ttl = self.router.mark_cooldown(lease.index, code, reason=err_body)
+                    attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": code, "cooldown_ttl_s": ttl, "elapsed_s": elapsed})
+                    last_err = RuntimeError(f"HTTP {code} on key #{lease.index:02d}")
+                    continue
+                raise RuntimeError(f"Cohere Embed HTTP {code} (key #{lease.index:02d}): {err_body}") from e
+            except Exception as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": "network_or_timeout", "error": str(e)[:160], "elapsed_s": elapsed})
+                last_err = e
+                continue
+
+        raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere Embed gagal. Ralat terakhir: {last_err}")

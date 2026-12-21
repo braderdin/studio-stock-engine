@@ -299,4 +299,27 @@ def build_cohere_proxy_router() -> APIRouter:
             )
         return JSONResponse(res)
 
+    @api.post("/cohere/embed")
+    async def native_cohere_embed(request: Request):
+        _verify_hf_bearer(request)
+        body = await request.json()
+        try:
+            res = client.embed(
+                model=body.get("model") or "embed-v5.0-fast",
+                input_type=body.get("input_type") or "search_document",
+                texts=body.get("texts"),
+                images=body.get("images"),
+                inputs=body.get("inputs"),
+                output_dimension=body.get("output_dimension"),
+                embedding_types=body.get("embedding_types"),
+                truncate=body.get("truncate"),
+                max_tokens=body.get("max_tokens"),
+                priority=body.get("priority"),
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return JSONResponse(res)
+
     return api

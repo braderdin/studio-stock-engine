@@ -218,39 +218,19 @@ CODER_MODEL_REPO = os.getenv("HF_CODER_MODEL_REPO", "braderdin007/qwen2.5-coder-
 CODER_DATASET_REPO = os.getenv("HF_CODER_DATASET_REPO", "braderdin007/qwen2.5-coder-engine-dataset")
 CODER_CACHE_DIR = DISK_CACHE_DIR / "coder_engine"
 
-CODER_REGISTRY: Dict[str, str] = {
-    "7b_q4": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
-    "coder_7b_fast": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
-    "7b_q8": "qwen2.5-coder-7b-instruct-q8_0.gguf",
-    "coder_7b_pro": "qwen2.5-coder-7b-instruct-q8_0.gguf",
-    "3b_q8": "qwen2.5-coder-3b-instruct-q8_0.gguf",
-    "coder_3b": "qwen2.5-coder-3b-instruct-q8_0.gguf",
-    "1.5b_q8": "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
-    "coder_1.5b": "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
-}
+# Qwen2.5-Coder dialihkan ke Cohere API v2 (north-mini-code-1.0) melalui cohere_proxy/
+CODER_REGISTRY: Dict[str, str] = {}
 
 EMBED_REGISTRY: Dict[str, str] = {
     "qwen3_embed": "Qwen3-Embedding-0.6B-Q8_0.gguf",
     "qwen3_0.6b": "Qwen3-Embedding-0.6B-Q8_0.gguf",
-    "nomic": "nomic-embed-text-v1.5.Q8_0.gguf",
-    "nomic_v1.5": "nomic-embed-text-v1.5.Q8_0.gguf",
 }
 
 CODER_MODEL_SPECS: List[Tuple[str, float]] = [
-    ("qwen2.5-coder-7b-instruct-q4_k_m.gguf", 4400.0),
-    ("qwen2.5-coder-7b-instruct-q8_0.gguf", 7500.0),
-    ("qwen2.5-coder-3b-instruct-q8_0.gguf", 3400.0),
-    ("qwen2.5-coder-1.5b-instruct-q8_0.gguf", 1700.0),
-    ("nomic-embed-text-v1.5.Q8_0.gguf", 135.0),
     ("Qwen3-Embedding-0.6B-Q8_0.gguf", 600.0),
 ]
 
 CODER_ESTIMATED_RAM_GB: Dict[str, float] = {
-    "qwen2.5-coder-7b-instruct-q4_k_m.gguf": 7.5,
-    "qwen2.5-coder-7b-instruct-q8_0.gguf": 11.5,
-    "qwen2.5-coder-3b-instruct-q8_0.gguf": 5.0,
-    "qwen2.5-coder-1.5b-instruct-q8_0.gguf": 3.0,
-    "nomic-embed-text-v1.5.Q8_0.gguf": 0.5,
     "Qwen3-Embedding-0.6B-Q8_0.gguf": 1.5,
 }
 
@@ -719,15 +699,7 @@ def run_embed_inference(payload_json: str) -> Dict[str, Any]:
         if not texts:
             raise ValueError("Senarai teks embedding kosong.")
 
-        # Auto-prefix khusus untuk nomic-embed-text-v1.5
-        if "nomic-embed-text-v1.5" in model_file.lower():
-            prefix = "search_query: " if task_type == "query" else "search_document: "
-            prepared_texts = [
-                t if t.startswith(("search_query:", "search_document:")) else f"{prefix}{t}"
-                for t in texts
-            ]
-        else:
-            prepared_texts = texts
+        prepared_texts = texts
 
         worker = CODER_POOL_MANAGER.acquire_worker(
             kind="EMBED",
@@ -2372,13 +2344,30 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
     depth_btn.click(fn=run_depth_extract, inputs=api_in, outputs=api_out, api_name="depth_extract")
 
     with gr.Row():
-        coder_health_btn = gr.Button("Segerak Cache Coder (6 GGUF)", variant="secondary")
-        coder_btn = gr.Button("Qwen2.5-Coder Chat", variant="secondary")
-        embed_btn = gr.Button("Embed Text (Qwen3/Nomic)", variant="secondary")
+        coder_health_btn = gr.Button("Segerak Cache Embed (Qwen3-0.6B)", variant="secondary")
+        coder_btn = gr.Button("Coder (Moved to Cohere /v1)", variant="secondary")
+        embed_btn = gr.Button("Embed Text (Qwen3-0.6B)", variant="secondary")
 
     coder_health_btn.click(fn=hydrate_coder_cache, outputs=api_out, api_name="coder_health")
     coder_btn.click(fn=run_coder_inference, inputs=api_in, outputs=api_out, api_name="coder_chat")
     embed_btn.click(fn=run_embed_inference, inputs=api_in, outputs=api_out, api_name="embed_text")
 
 demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
-demo.launch(server_name="0.0.0.0", server_port=7860)
+
+# [PENANDA FUNGSI: MOUNT_COHERE_PROXY_FASTAPI]
+demo.launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True)
+try:
+    from cohere_proxy import build_cohere_proxy_router
+
+    _cohere_router = build_cohere_proxy_router()
+    demo.app.include_router(_cohere_router)
+    # Pastikan /help, /v1/*, /cohere/* dipadankan sebelum catch-all Gradio
+    _n = len(_cohere_router.routes)
+    if _n > 0 and len(demo.app.router.routes) >= _n:
+        _added = demo.app.router.routes[-_n:]
+        del demo.app.router.routes[-_n:]
+        demo.app.router.routes[0:0] = _added
+    print(f"[OK] cohere_proxy dipasang pada Gradio FastAPI ({_n} laluan).")
+except Exception as _proxy_err:
+    print(f"[WARN] cohere_proxy mount gagal: {_proxy_err}")
+demo.block_thread()

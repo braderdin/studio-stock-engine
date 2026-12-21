@@ -2355,7 +2355,7 @@ with gr.Blocks(title="Mini-Engine Primary — Qwen3.5-4B + FLUX.2-klein-4B-Q8_0 
 demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
 
 # [PENANDA FUNGSI: MOUNT_COHERE_PROXY_FASTAPI]
-demo.launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True)
+demo.launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True, ssr_mode=False)
 try:
     import traceback
     from cohere_proxy import build_cohere_proxy_router

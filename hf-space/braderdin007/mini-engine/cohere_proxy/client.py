@@ -164,10 +164,21 @@ def build_cohere_v2_payload(
         if strict_tools is not None:
             payload["strict_tools"] = bool(strict_tools)
 
-    if thinking is not None:
-        payload["thinking"] = thinking
-    elif COHERE_CONFIG.default_thinking_enabled:
-        payload["thinking"] = {"type": "enabled", "token_budget": COHERE_CONFIG.default_thinking_budget}
+    _eff_think = (
+        dict(thinking)
+        if thinking is not None
+        else ({"type": "enabled", "token_budget": COHERE_CONFIG.default_thinking_budget} if COHERE_CONFIG.default_thinking_enabled else None)
+    )
+    if _eff_think and _eff_think.get("type") == "enabled":
+        _max_tok = payload.get("max_tokens")
+        if _max_tok is not None:
+            if _max_tok < 64:
+                _eff_think = None
+            else:
+                _budget = int(_eff_think.get("token_budget", COHERE_CONFIG.default_thinking_budget))
+                _eff_think["token_budget"] = max(1, min(_budget, int(_max_tok)))
+    if _eff_think:
+        payload["thinking"] = _eff_think
 
     if response_format:
         payload["response_format"] = response_format

@@ -454,7 +454,7 @@ if __name__ == "__main__":
     ans = cli.generate_text(
         prompt="Reply with exactly: F30_READY",
         system_prompt="Be concise.",
-        max_tokens=500,
-        temperature=0.0,
+        max_tokens=1000,
+        temperature=0.1,
     )
     print(f"[F30] Ujian teks        : {ans}")

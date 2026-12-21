@@ -164,7 +164,9 @@ def build_cohere_v2_payload(
         if strict_tools is not None:
             payload["strict_tools"] = bool(strict_tools)
 
-    _eff_think = (
+    _model_lc = str(payload.get("model", "")).lower()
+    _no_think_model = _model_lc.startswith(("c4ai-aya", "aya-", "command-a-vision"))
+    _eff_think = None if _no_think_model else (
         dict(thinking)
         if thinking is not None
         else ({"type": "enabled", "token_budget": COHERE_CONFIG.default_thinking_budget} if COHERE_CONFIG.default_thinking_enabled else None)

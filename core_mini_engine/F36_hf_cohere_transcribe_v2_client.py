@@ -73,7 +73,7 @@ def resolve_credentials() -> Tuple[str, str, str]:
 
 # [PENANDA FUNGSI: Baca Status Redis Proksi]
 def extract_redis_ok(status: Dict[str, Any]) -> Any:
-    for key in ("redis_ok", "redis_connected", "redis_available", "redis_healthy"):
+    for key in ("redis_ping_ok", "redis_ok", "redis_connected", "redis_available", "redis_healthy"):
         if key in status:
             return status[key]
     nested = status.get("redis")

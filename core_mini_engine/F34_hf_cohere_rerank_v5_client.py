@@ -166,7 +166,7 @@ def _run_self_test() -> None:
 
     status = get_proxy_status(base_url=base_url, token=token)
     total_keys = status.get("total_keys", "?")
-    redis_ok = status.get("redis_ok", status.get("redis_connected", status.get("redis_available", (status.get("redis") or {}).get("ok", "?") if isinstance(status.get("redis"), dict) else "?")))
+    redis_ok = status.get("redis_ping_ok", status.get("redis_ok", "?"))
     print(f"[F34] Status HF Proxy   : {total_keys} kunci | Redis OK: {redis_ok}")
 
     query = "Which stock photo guideline explains commercial lighting for studio portraits?"

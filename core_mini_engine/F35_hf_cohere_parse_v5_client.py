@@ -184,7 +184,8 @@ def _run_self_test() -> None:
 
     status = get_proxy_status(base_url=base_url, token=token)
     total_keys = status.get("total_keys", "?")
-    print(f"[F35] Status HF Proxy   : {total_keys} kunci")
+    redis_ok = status.get("redis_ping_ok", status.get("redis_ok", "?"))
+    print(f"[F35] Status HF Proxy   : {total_keys} kunci | Redis OK: {redis_ok}")
 
     img_uri = _build_synthetic_report_uri()
     for mode in ("markdown", "blocks"):

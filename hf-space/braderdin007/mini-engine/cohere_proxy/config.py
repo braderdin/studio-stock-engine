@@ -47,8 +47,8 @@ class CohereProxyConfig:
     # Model & had spesifikasi asal (max default)
     default_model: str = os.getenv("COHERE_DEFAULT_MODEL", "north-mini-code-1.0").strip() or "north-mini-code-1.0"
     context_window_tokens: int = 262144   # 256K
-    max_output_tokens: int = 65536        # 64K
-    default_max_tokens: int = _env_int("COHERE_MAX_TOKENS", 65536)
+    max_output_tokens: int = 64000        # 64K
+    default_max_tokens: int = _env_int("COHERE_MAX_TOKENS", 64000)
 
     # Kawalan sampling (boleh ubah terus di sini)
     default_temperature: Optional[float] = _env_float("COHERE_DEFAULT_TEMP", 0.2)

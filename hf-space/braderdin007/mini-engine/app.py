@@ -2357,17 +2357,31 @@ demo.queue(default_concurrency_limit=MAX_TOTAL_WORKERS, max_size=256)
 # [PENANDA FUNGSI: MOUNT_COHERE_PROXY_FASTAPI]
 demo.launch(server_name="0.0.0.0", server_port=7860, prevent_thread_lock=True)
 try:
+    import traceback
     from cohere_proxy import build_cohere_proxy_router
 
     _cohere_router = build_cohere_proxy_router()
-    demo.app.include_router(_cohere_router)
-    # Pastikan /help, /v1/*, /cohere/* dipadankan sebelum catch-all Gradio
-    _n = len(_cohere_router.routes)
-    if _n > 0 and len(demo.app.router.routes) >= _n:
-        _added = demo.app.router.routes[-_n:]
-        del demo.app.router.routes[-_n:]
-        demo.app.router.routes[0:0] = _added
-    print(f"[OK] cohere_proxy dipasang pada Gradio FastAPI ({_n} laluan).")
+    _new_routes = list(_cohere_router.routes)
+
+    _targets = []
+    for _attr in ("app", "server_app"):
+        _obj = getattr(demo, _attr, None)
+        if _obj is not None and hasattr(_obj, "router") and _obj not in _targets:
+            _targets.append(_obj)
+
+    if not _targets:
+        print("[WARN] Tiada demo.app / demo.server_app ditemui untuk mount cohere_proxy.")
+    for _t in _targets:
+        # Elak pendua & letak di indeks 0 SEBELUM catch-all Gradio
+        _existing_ids = {id(x) for x in _t.router.routes}
+        _to_prepend = [r for r in _new_routes if id(r) not in _existing_ids]
+        _t.router.routes[0:0] = _to_prepend
+        print(
+            f"[OK] cohere_proxy mounted pada {type(_t).__name__}: "
+            f"{[getattr(r, 'path', str(r)) for r in _to_prepend]}"
+        )
 except Exception as _proxy_err:
-    print(f"[WARN] cohere_proxy mount gagal: {_proxy_err}")
+    import traceback
+    print(f"[ERROR] cohere_proxy mount gagal: {_proxy_err}")
+    traceback.print_exc()
 demo.block_thread()

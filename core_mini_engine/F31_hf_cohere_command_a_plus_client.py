@@ -237,14 +237,9 @@ class CommandAPlusClient:
         if documents:
             payload["documents"] = documents
 
-        if cfg.thinking_enabled:
-            if max_tok < 64:
-                payload["thinking"] = {"type": "disabled"}
-            else:
-                budget = max(1, min(int(cfg.thinking_budget), max_tok))
-                payload["thinking"] = {"type": "enabled", "token_budget": budget}
-        else:
-            payload["thinking"] = {"type": "disabled"}
+        # command-a-plus-05-2026 mewajibkan thinking=enabled (tidak terima disabled)
+        budget = max(1, min(int(cfg.thinking_budget), max_tok))
+        payload["thinking"] = {"type": "enabled", "token_budget": budget}
 
         return self._post_json("/cohere/chat", payload, timeout_sec=cfg.timeout_sec)
 
@@ -318,11 +313,11 @@ if __name__ == "__main__":
     print(f"[F31] Sumber kredensial : {client.cred_source}")
     print(f"[F31] Status HF Proxy   : {st.get('total_keys')} kunci | Redis OK: {st.get('redis_ping_ok')}")
 
-    cfg_txt = CommandAPlusConfig(max_tokens=512, temperature=0.0, thinking_enabled=False)
+    cfg_txt = CommandAPlusConfig(max_tokens=1024, temperature=0.0, thinking_enabled=True, thinking_budget=256)
     ans_txt = client.generate_text("Reply with exactly: F31_READY", config=cfg_txt)
     print(f"[F31] Ujian teks        : {ans_txt}")
 
-    cfg_vis = CommandAPlusConfig(max_tokens=1000, temperature=0.0, thinking_enabled=False, image_detail="low")
+    cfg_vis = CommandAPlusConfig(max_tokens=1024, temperature=0.0, thinking_enabled=True, thinking_budget=256, image_detail="low")
     ans_vis = client.generate_text(
         "What single main color is this image? Reply in 1 word.",
         images=[_make_demo_red_png()],

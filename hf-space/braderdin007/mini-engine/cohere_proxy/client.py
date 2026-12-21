@@ -478,3 +478,89 @@ class CohereV2Client:
                 continue
 
         raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere Embed gagal. Ralat terakhir: {last_err}")
+
+    def rerank(
+        self,
+        *,
+        query: str,
+        documents: List[Any],
+        model: str = "rerank-v5.0-fast",
+        top_n: Optional[int] = None,
+        max_tokens_per_doc: Optional[int] = None,
+        relevant_spans: Optional[Dict[str, Any]] = None,
+        priority: Optional[int] = None,
+        max_attempts: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        clean_query = str(query or "").strip()
+        if not clean_query:
+            raise ValueError("Parameter `query` diperlukan.")
+        if not isinstance(documents, list) or not documents:
+            raise ValueError("Parameter `documents` (senarai tidak kosong) diperlukan.")
+
+        payload: Dict[str, Any] = {
+            "model": str(model or "rerank-v5.0-fast"),
+            "query": clean_query,
+            "documents": list(documents),
+        }
+        if top_n is not None:
+            payload["top_n"] = int(top_n)
+        if max_tokens_per_doc is not None:
+            payload["max_tokens_per_doc"] = int(max_tokens_per_doc)
+        if relevant_spans is not None:
+            payload["relevant_spans"] = dict(relevant_spans)
+        if priority is not None:
+            payload["priority"] = int(priority)
+
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        attempts_limit = int(max_attempts or max(1, min(getattr(self.router, "total_keys", 1), 8)))
+        tried: set = set()
+        attempt_logs: List[Dict[str, Any]] = []
+        last_err: Optional[Exception] = None
+
+        for attempt_no in range(1, attempts_limit + 1):
+            lease = self.router.acquire_key(exclude_indices=tried, apply_delay=True)
+            tried.add(lease.index)
+            t0 = time.monotonic()
+            req = urllib.request.Request(
+                "https://api.cohere.com/v2/rerank",
+                data=body,
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {lease.api_key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-Client-Name": COHERE_CONFIG.client_name,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=COHERE_CONFIG.request_timeout_sec) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8"))
+                elapsed = round(time.monotonic() - t0, 3)
+                parsed.update({
+                    "model": payload["model"],
+                    "key_index": lease.index,
+                    "rr_counter": lease.rr_counter,
+                    "wait_applied_s": lease.wait_applied_s,
+                    "elapsed_s": elapsed,
+                    "attempts": attempt_no,
+                    "attempt_logs": attempt_logs,
+                })
+                return parsed
+            except urllib.error.HTTPError as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                err_body = e.read().decode("utf-8", errors="ignore")[:240]
+                code = int(e.code)
+                if code in TRANSIENT_FAILOVER_CODES or code in INVALID_KEY_CODES:
+                    ttl = self.router.mark_cooldown(lease.index, code, reason=err_body)
+                    attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": code, "cooldown_ttl_s": ttl, "elapsed_s": elapsed})
+                    last_err = RuntimeError(f"HTTP {code} on key #{lease.index:02d}")
+                    continue
+                raise RuntimeError(f"Cohere Rerank HTTP {code} (key #{lease.index:02d}): {err_body}") from e
+            except Exception as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": "network_or_timeout", "error": str(e)[:160], "elapsed_s": elapsed})
+                last_err = e
+                continue
+
+        raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere Rerank gagal. Ralat terakhir: {last_err}")
+

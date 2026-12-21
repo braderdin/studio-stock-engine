@@ -322,4 +322,24 @@ def build_cohere_proxy_router() -> APIRouter:
             raise HTTPException(status_code=502, detail=str(exc))
         return JSONResponse(res)
 
+    @api.post("/cohere/rerank")
+    async def native_cohere_rerank(request: Request):
+        _verify_hf_bearer(request)
+        body = await request.json()
+        try:
+            res = client.rerank(
+                query=body.get("query") or "",
+                documents=body.get("documents") or [],
+                model=body.get("model") or "rerank-v5.0-fast",
+                top_n=body.get("top_n"),
+                max_tokens_per_doc=body.get("max_tokens_per_doc"),
+                relevant_spans=body.get("relevant_spans"),
+                priority=body.get("priority"),
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return JSONResponse(res)
+
     return api

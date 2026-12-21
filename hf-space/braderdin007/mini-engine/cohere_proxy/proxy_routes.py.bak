@@ -342,4 +342,23 @@ def build_cohere_proxy_router() -> APIRouter:
             raise HTTPException(status_code=502, detail=str(exc))
         return JSONResponse(res)
 
+    @api.post("/cohere/parse")
+    async def native_cohere_parse(request: Request):
+        _verify_hf_bearer(request)
+        body = await request.json()
+        doc = body.get("document")
+        if not isinstance(doc, dict) and body.get("image_url"):
+            doc = {"type": "image_url", "image_url": body.get("image_url")}
+        try:
+            res = client.parse(
+                document=doc or {},
+                model=body.get("model") or "parse-v5.1",
+                output_format=body.get("output_format") or "markdown",
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return JSONResponse(res)
+
     return api

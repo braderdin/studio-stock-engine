@@ -5,8 +5,11 @@ p/k/temperature/max_tokens overrides, thinking, MCP tools, and SSE streaming.
 """
 from __future__ import annotations
 
+import base64
 import json
+from pathlib import Path
 import time
+import uuid
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -640,5 +643,125 @@ class CohereV2Client:
                 continue
 
         raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere Parse gagal. Ralat terakhir: {last_err}")
+
+    def transcribe(
+        self,
+        *,
+        audio_base64: str,
+        filename: str = "sample.wav",
+        content_type: str = "audio/wav",
+        model: str = "cohere-transcribe-2.0-nano",
+        language: str = "auto",
+        response_format: str = "verbose_json",
+        timestamp_granularities: Optional[List[str]] = None,
+        transcript_mode: Optional[str] = "clean",
+        temperature: Optional[float] = None,
+        max_attempts: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        clean_b64 = str(audio_base64 or "").strip()
+        if not clean_b64:
+            raise ValueError("Parameter `audio_base64` diperlukan.")
+        try:
+            audio_bytes = base64.b64decode(clean_b64)
+        except Exception as exc:
+            raise ValueError("`audio_base64` tidak sah.") from exc
+        if not audio_bytes:
+            raise ValueError("Fail audio kosong.")
+        if len(audio_bytes) > 25 * 1024 * 1024:
+            raise ValueError("Saiz fail audio melebihi had maksimum 25 MB.")
+
+        model_id = str(model or "cohere-transcribe-2.0-nano").strip()
+        fields: List[Tuple[str, str]] = [
+            ("model", model_id),
+            ("language", str(language or "auto").strip()),
+        ]
+        if response_format:
+            fields.append(("response_format", str(response_format).strip()))
+        if timestamp_granularities:
+            for g in timestamp_granularities:
+                if str(g).strip():
+                    fields.append(("timestamp_granularities[]", str(g).strip()))
+        if transcript_mode:
+            fields.append(("transcript_mode", str(transcript_mode).strip()))
+        if temperature is not None:
+            fields.append(("temperature", str(float(temperature))))
+
+        boundary = f"----CohereBoundary{uuid.uuid4().hex}"
+        parts: List[bytes] = []
+        for name, value in fields:
+            parts.append(
+                (
+                    f"--{boundary}\r\n"
+                    f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                    f"{value}\r\n"
+                ).encode("utf-8")
+            )
+        safe_name = Path(str(filename or "sample.wav")).name or "sample.wav"
+        safe_mime = str(content_type or "audio/wav").strip()
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+                f"Content-Type: {safe_mime}\r\n\r\n"
+            ).encode("utf-8")
+            + audio_bytes
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(parts)
+        multipart_ct = f"multipart/form-data; boundary={boundary}"
+
+        attempts_limit = int(max_attempts or max(1, min(getattr(self.router, "total_keys", 1), 8)))
+        tried: set = set()
+        attempt_logs: List[Dict[str, Any]] = []
+        last_err: Optional[Exception] = None
+
+        for attempt_no in range(1, attempts_limit + 1):
+            lease = self.router.acquire_key(exclude_indices=tried, apply_delay=True)
+            tried.add(lease.index)
+            t0 = time.monotonic()
+            req = urllib.request.Request(
+                "https://api.cohere.com/v2/audio/transcriptions",
+                data=body,
+                method="POST",
+                headers={
+                    "Authorization": f"Bearer {lease.api_key}",
+                    "Content-Type": multipart_ct,
+                    "Accept": "application/json",
+                    "X-Client-Name": COHERE_CONFIG.client_name,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=COHERE_CONFIG.request_timeout_sec) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8"))
+                elapsed = round(time.monotonic() - t0, 3)
+                parsed.update({
+                    "model": model_id,
+                    "key_index": lease.index,
+                    "rr_counter": lease.rr_counter,
+                    "wait_applied_s": lease.wait_applied_s,
+                    "elapsed_s": elapsed,
+                    "attempts": attempt_no,
+                    "attempt_logs": attempt_logs,
+                })
+                return parsed
+            except urllib.error.HTTPError as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                err_body = e.read().decode("utf-8", errors="ignore")[:240]
+                code = int(e.code)
+                if code in TRANSIENT_FAILOVER_CODES or code in INVALID_KEY_CODES:
+                    ttl = self.router.mark_cooldown(lease.index, code, reason=err_body)
+                    attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": code, "cooldown_ttl_s": ttl, "elapsed_s": elapsed})
+                    last_err = RuntimeError(f"HTTP {code} on key #{lease.index:02d}")
+                    continue
+                raise RuntimeError(f"Cohere Transcribe HTTP {code} (key #{lease.index:02d}): {err_body}") from e
+            except Exception as e:
+                elapsed = round(time.monotonic() - t0, 3)
+                attempt_logs.append({"attempt": attempt_no, "key_index": lease.index, "status": "network_or_timeout", "error": str(e)[:160], "elapsed_s": elapsed})
+                last_err = e
+                continue
+
+        raise RuntimeError(f"Semua {attempts_limit} cubaan kunci Cohere Transcribe gagal. Ralat terakhir: {last_err}")
+
 
 

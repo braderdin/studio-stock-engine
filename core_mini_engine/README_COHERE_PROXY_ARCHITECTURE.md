@@ -5,13 +5,18 @@ Dokumen rujukan padat suite penuh **F30–F36** (disahkan live Disember 2026). H
 ## 1. Infrastruktur, Kunci & Laluan Proksi (Disahkan Live)
 - **HF Space:** `braderdin007/mini-engine` (CPU container: 16 vCPU, ~104 GB RAM limit, `ssr_mode=False`, ~19/104 GB RAM terpakai). Inferens Cohere guna **0% CPU & 0 GPU**.
 - **Guard wajib Space:** `@spaces.GPU(duration=10)` dan `gpu_probe_slot()` dalam `app.py` **jangan disentuh**.
-- **Fail proksi HF Space:** `hf-space/braderdin007/mini-engine/cohere_proxy/` (`config.py`, `router.py`, `client.py`, `proxy_routes.py`, `help_docs.py`).
+- **Fail proksi HF Space:** `hf-space/braderdin007/mini-engine/cohere_proxy/` (`config.py`, `router.py`, `client.py`, `compactor.py`, `proxy_routes.py`, `help_docs.py`).
 - **Laluan Endpoint:**
   - OpenAI-compat: `https://braderdin007-mini-engine.hf.space/v1` (`/v1/chat/completions`, `/v1/models`).
   - Native Cohere (di **akar Space**, bukan `/v1`): `https://braderdin007-mini-engine.hf.space/cohere/status`, `/cohere/chat`, `/cohere/embed`, `/cohere/rerank`, `/cohere/parse`, `/cohere/transcribe`, `/help`.
 - **Auth & Kredensial:** `Authorization: Bearer <COHERE_HF_TOKEN / SSE_HF_TOKEN / HF_TOKEN>` dimuatkan automatik daripada `.env.local` atau *environment variable*. **Jangan cetak kunci mentah ke log atau chat.**
 - **Kumpulan Kunci & Redis:** **41 kunci Cohere API** (dikesan dinamik oleh regex `COHERE_KEY_JSON_V\d+$` + modulo round-robin `% total_keys`) disokong Upstash Redis (`REDIS_COHERE_KEY_JSON`, TTL sesi 7 hari, delay `1.0s`, cooldown `150s` / `86400s`).
 - **Commit penting HF Space:** `bcb269bd67b8b0e96904c11a6958c1c9a593f0c4` (langkau `thinking` untuk model vision bukan penaakulan), `d39373e333bc9af1799284d02876822c99c20e58` (tambah `/cohere/rerank`).
+- **Memori Sesi `session_id` & Auto-Compaction (`compactor.py`, disahkan live):**
+  - Aktif automatik pada **`POST /cohere/chat`** sahaja apabila `session_id` dihantar (1 mesej baharu per pusingan; TTL 7 hari, maks 200 mesej, merentas semua 41 kunci). `/v1/chat/completions` dibiarkan kerana apps seperti Cline/Chatbox sudah ada *compaction* sendiri.
+  - Ambang mampatan: `F30` (`north-mini-code-1.0`) & `command-a-reasoning` = **`175K`**, `F31` (`command-a-plus-05-2026`) = **`85K`**, `F32` (`c4ai-aya-vision-32b`) = **`10K`** (auto-langkau `thinking`).
+  - Strategi: rumusan Markdown 7 tajuk (`thinking=enabled`, `max_tokens=8000`, `token_budget=4096`, `temp=0.1`, termasuk `Failed Attempts (DO NOT REPEAT)`), kekalkan **`14` mesej terkini** *verbatim*, serta *fallback sliding window* lokal jika mampatan gagal. Override ujian: `auto_compact`, `compact_threshold_tokens`, `compact_keep_recent`.
+  - Medan status Redis sebenar pada `/cohere/status` ialah **`redis_ping_ok`** (diselaraskan merentas `F34`–`F36`).
 
 ## 2. Pembahagian Bahasa (Standard Muktamad)
 - **Backend 100% Bahasa Inggeris (`F30`–`F36`):** Semua pemprosesan kod, penaakulan, bacaan imej (menggantikan beban `mmproj-F16` lokal), embedding, rerank, parse dokumen, dan transkripsi audio.

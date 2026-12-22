@@ -25,6 +25,19 @@
 #   2. `response_format` (JSON schema) TIDAK boleh digabung dengan `tools`/`documents`.
 #   3. `thinking.token_budget` mesti <= `max_tokens` (modul ini auto-clamp).
 #
+# Memori Sesi (`session_id`) & Auto-Compaction (Redis, Endpoint `/cohere/chat`):
+#   - Hantar `session_id` (dan 1 mesej baharu sahaja) untuk sambung sejarah sehingga
+#     7 hari / 200 mesej terakhir merentas semua 41 kunci Cohere (tahan restart).
+#   - Auto-Compaction ala Cline aktif automatik pada `/cohere/chat` apabila anggaran
+#     konteks mencecah ~175,000 token (67% daripada 256K): mesej lama dirumuskan ke
+#     Markdown 7 tajuk (`thinking=enabled`, `max_tokens=8000`, `budget=4096`, `temp=0.1`)
+#     termasuk seksyen `Failed Attempts (DO NOT REPEAT)`, sambil mengekalkan 14 mesej
+#     terkini sebiji-sebiji + fallback sliding window lokal jika mampatan gagal.
+#   - Override pilihan per permintaan: `auto_compact` (bool), `compact_threshold_tokens`
+#     (int, untuk ujian ambang kecil), `compact_keep_recent` (int).
+#   - Nota: `/v1/chat/completions` TIDAK memakai compactor proksi kerana apps seperti
+#     Cline/Chatbox sudah menguruskan mampatan sendiri.
+#
 # Cara Import Ringkas di Projek Lain:
 #   from core_mini_engine.F30_hf_cohere_north_mini_code_client import (
 #       CohereCallConfig,

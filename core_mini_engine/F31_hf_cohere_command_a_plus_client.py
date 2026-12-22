@@ -19,6 +19,16 @@
 # Nota Penting :
 #   - Jangan cetak nilai token/kunci mentah ke log atau terminal.
 #   - `thinking.token_budget` akan di-auto-clamp <= `max_tokens`.
+# Memori Sesi (`session_id`) & Auto-Compaction (Redis, Endpoint `/cohere/chat`):
+#   - Hantar `session_id` (dan 1 mesej baharu sahaja) untuk sambung sejarah sehingga
+#     7 hari / 200 mesej terakhir merentas semua 41 kunci Cohere (tahan restart).
+#   - Auto-Compaction aktif automatik pada `/cohere/chat` apabila anggaran konteks
+#     mencecah ~85,000 token (66% daripada 128K): mesej lama dirumuskan ke Markdown
+#     7 tajuk (`thinking=enabled`, `max_tokens=8000`, `budget=4096`, `temp=0.1`)
+#     termasuk `Failed Attempts (DO NOT REPEAT)`, sambil kekalkan 14 mesej terkini
+#     sebiji-sebiji + fallback sliding window lokal jika mampatan gagal.
+#   - Override pilihan per permintaan: `auto_compact`, `compact_threshold_tokens`,
+#     `compact_keep_recent` (hanya `/cohere/chat`; `/v1/chat/completions` diuruskan Cline/Chatbox).
 # ==============================================================================
 
 from __future__ import annotations

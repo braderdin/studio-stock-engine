@@ -766,7 +766,155 @@ def get_health_status() -> dict:
     }
 
 
+def check_android_env() -> dict:
+    """Semakan baca-sahaja kesediaan kontena untuk Android (AVD/KVM, Redroid/Waydroid, atau Headless Browser)."""
+    import platform
+
+    def _dev_info(path_str: str) -> Dict[str, Any]:
+        dev = Path(path_str)
+        exists = dev.exists()
+        info: Dict[str, Any] = {
+            "exists": exists,
+            "r_ok": os.access(path_str, os.R_OK) if exists else False,
+            "w_ok": os.access(path_str, os.W_OK) if exists else False,
+        }
+        if exists:
+            try:
+                st = dev.stat()
+                info["mode"] = oct(st.st_mode & 0o777)
+            except Exception as exc:
+                info["stat_err"] = str(exc)
+        return info
+
+    kvm_info = _dev_info("/dev/kvm")
+    kvm_open_ok = False
+    kvm_open_err = ""
+    if kvm_info["exists"]:
+        try:
+            fd = os.open("/dev/kvm", os.O_RDWR)
+            os.close(fd)
+            kvm_open_ok = True
+        except Exception as exc:
+            kvm_open_err = str(exc)
+    kvm_info["open_rw_ok"] = kvm_open_ok
+    if kvm_open_err:
+        kvm_info["open_rw_err"] = kvm_open_err
+
+    devices = {
+        "kvm": kvm_info,
+        "binder": _dev_info("/dev/binder"),
+        "hwbinder": _dev_info("/dev/hwbinder"),
+        "vndbinder": _dev_info("/dev/vndbinder"),
+        "binderfs": _dev_info("/dev/binderfs"),
+        "ashmem": _dev_info("/dev/ashmem"),
+        "fuse": _dev_info("/dev/fuse"),
+        "net_tun": _dev_info("/dev/net/tun"),
+    }
+
+    fs_text = ""
+    try:
+        fs_text = Path("/proc/filesystems").read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        pass
+    kernel_fs = {
+        "binder_fs": "binder" in fs_text,
+        "overlay_fs": "overlay" in fs_text,
+        "squashfs": "squashfs" in fs_text,
+    }
+
+    cpu_flags = {"vmx_intel": False, "svm_amd": False, "hypervisor": False}
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
+        for line in cpuinfo.splitlines():
+            if line.lower().startswith("flags"):
+                tokens = set(line.split(":", 1)[1].split())
+                cpu_flags["vmx_intel"] = "vmx" in tokens
+                cpu_flags["svm_amd"] = "svm" in tokens
+                cpu_flags["hypervisor"] = "hypervisor" in tokens
+                break
+    except Exception:
+        pass
+
+    proc_caps: Dict[str, str] = {}
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith(("Uid:", "Gid:", "NoNewPrivs:", "CapEff:", "CapPrm:", "CapBnd:")):
+                k, v = line.split(":", 1)
+                proc_caps[k] = v.strip()
+    except Exception:
+        pass
+
+    tools_list = [
+        "qemu-system-x86_64", "docker", "podman", "lxc", "adb",
+        "Xvfb", "chromium", "google-chrome", "ffmpeg", "java", "apt-get",
+    ]
+    tools = {t: (shutil.which(t) or None) for t in tools_list}
+
+    try:
+        disk_tmp_free = round(shutil.disk_usage("/tmp").free / (1024 ** 3), 2)
+    except Exception:
+        disk_tmp_free = 0.0
+    try:
+        disk_root_free = round(shutil.disk_usage("/").free / (1024 ** 3), 2)
+    except Exception:
+        disk_root_free = 0.0
+
+    is_root = (os.geteuid() == 0) if hasattr(os, "geteuid") else False
+    binder_any = any(devices[k]["exists"] for k in ("binder", "hwbinder", "vndbinder", "binderfs")) or kernel_fs["binder_fs"]
+    avd_kvm_ready = bool(kvm_open_ok)
+    redroid_ready = bool(binder_any and is_root)
+
+    if avd_kvm_ready and redroid_ready:
+        summary = "KVM dan Binder tersedia dengan akses penuh: AVD/QEMU dan Redroid/Waydroid boleh diuji."
+    elif avd_kvm_ready:
+        summary = "KVM R/W tersedia (AVD/QEMU boleh pecut perkakasan), tetapi Binder/root tiada (Redroid/Waydroid tak sesuai)."
+    elif redroid_ready:
+        summary = "Binder + root tersedia (Redroid/Waydroid boleh diuji), tetapi /dev/kvm tiada (AVD/QEMU akan sangat perlahan)."
+    else:
+        summary = "Tiada /dev/kvm R/W dan tiada Binder/root. Tidak sesuai untuk Android emulator; paling lancar guna Playwright/Camoufox/worker Python berat."
+
+    return {
+        "ok": True,
+        "verdict": {
+            "avd_kvm_ready": avd_kvm_ready,
+            "redroid_waydroid_ready": redroid_ready,
+            "is_root": is_root,
+            "summary": summary,
+        },
+        "platform": {
+            "uname": platform.uname()._asdict(),
+            "euid": os.geteuid() if hasattr(os, "geteuid") else None,
+            "proc_status": proc_caps,
+        },
+        "devices": devices,
+        "kernel_filesystems": kernel_fs,
+        "cpu_flags": cpu_flags,
+        "resources": {
+            "cpu": get_container_cpu_stats(),
+            "ram": get_container_ram_stats(),
+            "disk_tmp_free_gb": disk_tmp_free,
+            "disk_root_free_gb": disk_root_free,
+        },
+        "tools": tools,
+        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _background_boot() -> None:
+    try:
+        diag = check_android_env()
+        print("[ANDROID_DIAG] " + json.dumps(diag["verdict"], ensure_ascii=False), flush=True)
+        print("[ANDROID_DIAG_DETAIL] " + json.dumps({
+            "kvm": diag["devices"]["kvm"],
+            "binder_dev": diag["devices"]["binder"],
+            "binderfs": diag["devices"]["binderfs"],
+            "kernel_fs": diag["kernel_filesystems"],
+            "cpu_flags": diag["cpu_flags"],
+            "euid": diag["platform"]["euid"],
+            "cap_eff": diag["platform"]["proc_status"].get("CapEff", ""),
+        }, ensure_ascii=False), flush=True)
+    except Exception as exc:
+        print(f"[ANDROID_DIAG_ERR] {exc}", flush=True)
     hydrate_hf_cache()
     while True:
         time.sleep(30)
@@ -795,6 +943,7 @@ with gr.Blocks(title="Qwen-Image-2.1-Turbo Engine (CPU Basic 16GB RAM + vCPU)") 
         rmbg_btn = gr.Button("Remove BG (RMBG-2.0 / BiRefNet)", variant="secondary")
         unload_btn = gr.Button("Unload Memori", variant="secondary")
         probe_btn = gr.Button("GPU Probe (Optional)", variant="secondary")
+        android_btn = gr.Button("Semak Sokongan Android", variant="secondary")
 
     refresh_btn.click(fn=hydrate_hf_cache, outputs=status_box, api_name="health")
     gen_btn.click(fn=generate_qwen_turbo_on_space, inputs=api_in, outputs=api_out, api_name="generate_qwen_turbo")
@@ -802,6 +951,7 @@ with gr.Blocks(title="Qwen-Image-2.1-Turbo Engine (CPU Basic 16GB RAM + vCPU)") 
     rmbg_btn.click(fn=remove_bg_on_space, inputs=api_in, outputs=api_out, api_name="remove_bg")
     unload_btn.click(fn=force_unload_now, outputs=status_box, api_name="unload")
     probe_btn.click(fn=gpu_probe_slot, outputs=api_out, api_name="gpu_probe")
+    android_btn.click(fn=check_android_env, outputs=api_out, api_name="android_diag")
 
 demo.queue(default_concurrency_limit=2, max_size=64)
 demo.launch(server_name="0.0.0.0", server_port=7860)

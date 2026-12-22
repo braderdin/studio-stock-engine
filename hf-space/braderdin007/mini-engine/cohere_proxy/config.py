@@ -71,6 +71,13 @@ class CohereProxyConfig:
     ideal_max_sec: int = _env_int("COHERE_IDEAL_MAX_SEC", 180)              # Sasaran cantik 1-3 minit
     session_ttl_sec: int = _env_int("COHERE_SESSION_TTL_SEC", 7 * 24 * 60 * 60)  # 7 hari
 
+    # Auto-Compaction pintar sesi Redis (ala Cline Agentic)
+    auto_compact_enabled: bool = _env_bool("COHERE_AUTO_COMPACT_ENABLED", True)
+    auto_compact_keep_recent: int = _env_int("COHERE_AUTO_COMPACT_KEEP_RECENT", 14)
+    auto_compact_max_tokens: int = _env_int("COHERE_AUTO_COMPACT_MAX_TOKENS", 8000)
+    auto_compact_thinking_budget: int = _env_int("COHERE_AUTO_COMPACT_THINKING_BUDGET", 4096)
+    auto_compact_temperature: float = float(_env_float("COHERE_AUTO_COMPACT_TEMP", 0.1) or 0.1)
+
     # Had keselamatan & nama klien
     client_name: str = os.getenv("COHERE_CLIENT_NAME", "mini-engine-hf-proxy").strip() or "mini-engine-hf-proxy"
     default_safety_mode: Optional[str] = os.getenv("COHERE_SAFETY_MODE", "").strip().upper() or None  # CONTEXTUAL / STRICT

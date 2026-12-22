@@ -361,4 +361,26 @@ def build_cohere_proxy_router() -> APIRouter:
             raise HTTPException(status_code=502, detail=str(exc))
         return JSONResponse(res)
 
+    @api.post("/cohere/transcribe")
+    async def native_cohere_transcribe(request: Request):
+        _verify_hf_bearer(request)
+        body = await request.json()
+        try:
+            res = client.transcribe(
+                audio_base64=body.get("audio_base64") or "",
+                filename=body.get("filename") or "sample.wav",
+                content_type=body.get("content_type") or "audio/wav",
+                model=body.get("model") or "cohere-transcribe-2.0-nano",
+                language=body.get("language") or "auto",
+                response_format=body.get("response_format") or "verbose_json",
+                timestamp_granularities=body.get("timestamp_granularities"),
+                transcript_mode=body.get("transcript_mode"),
+                temperature=body.get("temperature"),
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return JSONResponse(res)
+
     return api

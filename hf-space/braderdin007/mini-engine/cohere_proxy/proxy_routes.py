@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse  # type: ignore[import-not-found]
 
 from .client import CohereV2Client
+from .compactor import compact_session_messages
 from .config import COHERE_CONFIG
 from .help_docs import build_help_markdown, build_help_payload
 from .router import CohereRedisRouter
@@ -269,6 +270,19 @@ def build_cohere_proxy_router() -> APIRouter:
             if history:
                 messages = history + messages
 
+        compact_meta: Optional[Dict[str, Any]] = None
+        if session_id or body.get("compact_threshold_tokens"):
+            messages, compact_meta = compact_session_messages(
+                client=client,
+                model=body.get("model"),
+                messages=messages,
+                enabled=body.get("auto_compact"),
+                threshold_override=body.get("compact_threshold_tokens"),
+                keep_recent_override=body.get("compact_keep_recent"),
+            )
+            if session_id and compact_meta.get("compacted"):
+                router_core.save_session_messages(session_id, messages[-200:])
+
         try:
             res = client.chat(
                 messages=messages,
@@ -297,6 +311,8 @@ def build_cohere_proxy_router() -> APIRouter:
                 session_id,
                 (messages + [{"role": "assistant", "content": res["text"]}])[-200:],
             )
+        if compact_meta is not None:
+            res["compaction"] = compact_meta
         return JSONResponse(res)
 
     @api.post("/cohere/embed")

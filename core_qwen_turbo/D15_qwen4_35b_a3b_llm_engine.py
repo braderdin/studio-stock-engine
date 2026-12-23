@@ -245,6 +245,59 @@ def parse_clean_json_payload(raw_text: str) -> Any:
     raise ValueError(f"Output LLM bukan JSON sah: {cleaned[:280]}")
 
 
+def build_usage_and_meta(
+    *,
+    usage: Optional[Dict[str, Any]],
+    speed: Optional[Dict[str, Any]],
+    metrics: Optional[Dict[str, Any]],
+    elapsed_sec: float,
+    model_name: str,
+    endpoint: str,
+    preset_code: str,
+) -> Dict[str, Any]:
+    """Membina blok `usage` & `meta` gaya F30/F31 yang seragam untuk D15 & D16."""
+    u: Dict[str, Any] = usage if isinstance(usage, dict) else {}
+    sp: Dict[str, Any] = speed if isinstance(speed, dict) else {}
+    m: Dict[str, Any] = metrics if isinstance(metrics, dict) else {}
+    raw_snap = m.get("pool_snapshot")
+    snap: Dict[str, Any] = raw_snap if isinstance(raw_snap, dict) else {}
+    raw_p_det = u.get("prompt_tokens_details")
+    p_det: Dict[str, Any] = raw_p_det if isinstance(raw_p_det, dict) else {}
+
+    in_tok = int(u.get("prompt_tokens") or u.get("input_tokens") or sp.get("prompt_n") or 0)
+    out_tok = int(u.get("completion_tokens") or u.get("output_tokens") or sp.get("predicted_n") or 0)
+    cached_tok = int(p_det.get("cached_tokens") or u.get("cached_tokens") or 0)
+    total_tok = int(u.get("total_tokens") or (in_tok + out_tok))
+
+    ram_gib = snap.get("ram_used_gib") or snap.get("ram_used_gb") or 0.0
+    ram_pct = snap.get("ram_percent") or snap.get("ram_used_pct") or 0.0
+
+    return {
+        "usage": {
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cached_tokens": cached_tok,
+            "total_tokens": total_tok,
+        },
+        "meta": {
+            "provider": "qwen_turbo_local",
+            "model": model_name,
+            "endpoint": endpoint,
+            "preset_code": preset_code,
+            "elapsed_s": round(float(elapsed_sec or 0.0), 3),
+            "queue_wait_s": round(float(m.get("queue_wait_sec") or 0.0), 3),
+            "infer_s": round(float(m.get("infer_sec") or 0.0), 3),
+            "prefill_tok_per_sec": sp.get("prompt_tok_per_sec", 0.0),
+            "decode_tok_per_sec": sp.get("decode_tok_per_sec", 0.0),
+            "mtp_accept_rate_pct": sp.get("mtp_accept_rate_pct", 0.0),
+            "ram_used_gib": round(float(ram_gib), 2),
+            "ram_percent": round(float(ram_pct), 1),
+        },
+        "elapsed_s": round(float(elapsed_sec or 0.0), 3),
+        "endpoint": endpoint,
+    }
+
+
 def summarize_timings(timings: Dict[str, Any]) -> Dict[str, Any]:
     t = timings if isinstance(timings, dict) else {}
     draft_n = int(t.get("draft_n") or 0)
@@ -402,6 +455,17 @@ class Qwen4LLMEngine:
         raw_metrics = raw_res.get("metrics")
         s_metrics: Dict[str, Any] = raw_metrics if isinstance(raw_metrics, dict) else {}
 
+        speed_info = summarize_timings(timings)
+        f30_block = build_usage_and_meta(
+            usage=usage,
+            speed=speed_info,
+            metrics=s_metrics,
+            elapsed_sec=elapsed_sec,
+            model_name=LLM_MODEL_FILENAME,
+            endpoint=LLM_API_ENDPOINT,
+            preset_code=cfg["preset_code"],
+        )
+
         return {
             "ok": True,
             "task_tag": task_tag,
@@ -413,10 +477,14 @@ class Qwen4LLMEngine:
             "reasoning_effort": raw_res.get("reasoning_effort", cfg["reasoning_effort"]),
             "text": split_out["clean_text"],
             "thinking_text": split_out["thinking_text"],
-            "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-            "completion_tokens": int(usage.get("completion_tokens") or 0),
+            "usage": f30_block["usage"],
+            "meta": f30_block["meta"],
+            "elapsed_s": f30_block["elapsed_s"],
+            "endpoint": f30_block["endpoint"],
+            "prompt_tokens": f30_block["usage"]["input_tokens"],
+            "completion_tokens": f30_block["usage"]["output_tokens"],
             "elapsed_sec": elapsed_sec,
-            "speed_summary": summarize_timings(timings),
+            "speed_summary": speed_info,
             "timings_raw": timings,
             "space_metrics": s_metrics,
             "error": None,

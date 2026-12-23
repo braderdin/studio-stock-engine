@@ -42,6 +42,7 @@ from core_qwen_turbo.D15_qwen4_35b_a3b_llm_engine import (
     MAX_CONCURRENT_SERVER_SLOTS,
     SAMPLING_PRESETS,
     QwenTurboSpaceClient,
+    build_usage_and_meta,
     extract_thinking_and_clean_text,
     get_qwen_turbo_client,
     parse_clean_json_payload,
@@ -285,6 +286,18 @@ class Qwen4VLMAuditor:
         else:
             report = clean_txt
 
+        raw_usage = raw_res.get("usage")
+        usage_dict: Dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
+        f30_block = build_usage_and_meta(
+            usage=usage_dict,
+            speed=speed,
+            metrics=s_metrics,
+            elapsed_sec=elapsed_sec,
+            model_name=f"{VLM_MODEL_FILENAME} + {VLM_MMPROJ_FILENAME}",
+            endpoint=VLM_API_ENDPOINT,
+            preset_code=cfg["preset_code"],
+        )
+
         return {
             "ok": True,
             "space_id": self.space_id,
@@ -303,6 +316,10 @@ class Qwen4VLMAuditor:
             "text": report,
             "raw_text": clean_txt,
             "word_count": len(report.split()),
+            "usage": f30_block["usage"],
+            "meta": f30_block["meta"],
+            "elapsed_s": f30_block["elapsed_s"],
+            "endpoint": f30_block["endpoint"],
             "elapsed_sec": elapsed_sec,
             "speed_summary": speed,
             "space_metrics": s_metrics,

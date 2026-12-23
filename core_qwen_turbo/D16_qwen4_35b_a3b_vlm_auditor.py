@@ -2,8 +2,21 @@
 # ==============================================================================
 # PROJEK: STUDIO-STOCK-ENGINE - ENJIN VLM OCR & AUDIT KUALITI IMEJ QWEN4 (D16)
 # LOKASI: /home/braderdin/studio-stock-engine/core_qwen_turbo/D16_qwen4_35b_a3b_vlm_auditor.py
-# MODEL : Qwen4-35B-A3B-UD-Q4_K_M + mmproj-BF16.gguf pada braderdin007/qwen-turbo-engine
-# API   : /vlm_chat (10 slot selari, 262K total ctx / ~26K per slot, resolusi 384px / 512px / lalai 768px / maks 1280px)
+# MODEL : Qwen4-35B-A3B-UD-Q4_K_M + mmproj-BF16 + Engram Q8_0 + Standalone MTP Q8_0 (-md)
+# SPACE : braderdin007/qwen-turbo-engine (16 vCPU, 96.86 GiB RAM, ZeroGPU disabled)
+# API   : /vlm_chat (10 slot selari, 262K total ctx / ~26K per slot, PNG/WEBP lossless)
+#
+# NOTA PENTING RUJUKAN 3 README RASMI & BENCHMARK LIVE (2026-12-23):
+# [1] PRESET SAMPLING: Diimport terus dari D15 (presence_penalty telah dilaras rendah
+#     0.0 - 0.5 mengikut amaran README rasmi bagi elak language mixing & halusinasi).
+# [2] RESOLUSI LOSSLESS: Gunakan PNG/WEBP (elak JPEG) untuk OCR tajam:
+#     - FAST_384 (384px)     : Imbasan pantas tanpa teks.
+#     - BALANCED_512 (512px) : Audit pukal 10x serentak (disahkan 10/10 OCR tepat!).
+#     - OCR_768 (768px)      : Lalai untuk teks kecil & kiraan objek padat (24/24 tepat).
+#     - ULTRA_1280 (1280px)  : Teks sangat halus / dokumen / jadual padat.
+# [3] WARNA SEMULA JADI: Tetapkan enhance_ocr=False bila menilai tona latar/warna asal
+#     (autocontrast boleh mencerahkan latar krim/ivory ke putih terang).
+# [4] MTP Q8_0 (-md) + draft-n-max 3: Aktif di pelayan untuk pecutan OCR/JSON berpola tinggi.
 # ==============================================================================
 
 from __future__ import annotations

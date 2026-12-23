@@ -2,8 +2,24 @@
 # ==============================================================================
 # PROJEK: STUDIO-STOCK-ENGINE - ENJIN TERAS LLM QWEN4-35B-A3B (D15)
 # LOKASI: /home/braderdin/studio-stock-engine/core_qwen_turbo/D15_qwen4_35b_a3b_llm_engine.py
-# MODEL : Qwen4-35B-A3B-UD-Q4_K_M + Engram Q8_0 (mmap) + MTP pada braderdin007/qwen-turbo-engine
+# MODEL : Qwen4-35B-A3B-UD-Q4_K_M + Engram Q8_0 (--ple mmap) + Standalone MTP Q8_0 (-md)
+# SPACE : braderdin007/qwen-turbo-engine (16 vCPU, 96.86 GiB RAM, ZeroGPU disabled)
 # API   : /llm_chat (10 slot selari, 262K total ctx / ~26K per slot, auto-unload 1 jam)
+#
+# NOTA PENTING RUJUKAN 3 README RASMI UNSLOTH & BENCHMARK LIVE (2026-12-23):
+# [1] SENI BINA: 35B MoE (256 experts, 8 routed + 1 shared, 3B aktif/token) + 20.5B
+#     Engram + 2B MTP. 40 lapisan hibrid: 10 x (3 Gated DeltaNet + 1 QSA), 1M native ctx.
+# [2] ENGRAM Q8_0: Ganti fail 00002-of-00002 (IQ4_NL 11.52 GB, RMSE 0.0758) dengan
+#     engram-Q8_0.gguf_file (21.76 GB, RMSE 0.0053 vs BF16, -ot per_layer_token_embd=CPU).
+#     Tiada kehilangan parameter (~57B penuh kekal aktif & ketepatan memori jauh lebih tinggi).
+# [3] MTP STANDALONE Q8_0: -md MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (1.91 GiB) dengan
+#     --spec-type draft-mtp --spec-draft-n-max 3 -> disahkan 21.73 tok/s decode (+18.7%)
+#     dan 67.76 tok/s prefill (+24.6%) pada konfigurasi -c 262144 -np 10.
+# [4] AMARAN PRESENCE_PENALTY: README rasmi mengesahkan nilai tinggi (cth: 1.5) boleh
+#     mencetuskan 'language mixing' (BM bercampur EN) & sedikit penurunan kualiti.
+#     Nilai di bawah dilaras rendah (0.0 - 0.5) supaya BM kekal bersih & semula jadi.
+# [5] THINKING CONTROL: Sokong reasoning_effort = 'xhigh' | 'high' | 'low' | 'off'
+#     serta preserve_thinking. Untuk tajuk/BM padat, temp 0.20-0.35 lebih kemas drp 0.10.
 # ==============================================================================
 
 from __future__ import annotations
@@ -41,14 +57,14 @@ SAMPLING_PRESETS: Dict[str, Dict[str, Any]] = {
         "repeat_penalty": 1.0,
     },
     "Q4_NON_THINKING_OFFICIAL": {
-        "label": "Rasmi Qwen4 :: Non-Thinking Mode (Pantas / Sembang Am)",
+        "label": "Rasmi Qwen4 :: Non-Thinking Mode (Pantas / Sembang Am — pp 0.5 elak campur bahasa)",
         "enable_thinking": False,
         "reasoning_effort": "off",
         "temperature": 0.7,
         "top_p": 0.80,
         "top_k": 20,
         "min_p": 0.0,
-        "presence_penalty": 1.5,
+        "presence_penalty": 0.5,
         "repeat_penalty": 1.0,
     },
     "Q4_LOW_050_BALANCED": {
@@ -59,7 +75,7 @@ SAMPLING_PRESETS: Dict[str, Dict[str, Any]] = {
         "top_p": 0.85,
         "top_k": 20,
         "min_p": 0.0,
-        "presence_penalty": 0.8,
+        "presence_penalty": 0.3,
         "repeat_penalty": 1.0,
     },
     "Q4_LOW_035_BM_CLEAN": {
@@ -70,7 +86,7 @@ SAMPLING_PRESETS: Dict[str, Dict[str, Any]] = {
         "top_p": 0.82,
         "top_k": 20,
         "min_p": 0.0,
-        "presence_penalty": 0.6,
+        "presence_penalty": 0.15,
         "repeat_penalty": 1.02,
     },
     "Q4_LOW_020_ANALISIS": {
@@ -81,7 +97,7 @@ SAMPLING_PRESETS: Dict[str, Dict[str, Any]] = {
         "top_p": 0.78,
         "top_k": 20,
         "min_p": 0.0,
-        "presence_penalty": 0.2,
+        "presence_penalty": 0.0,
         "repeat_penalty": 1.05,
     },
     "Q4_LOW_010_STRICT_JSON": {

@@ -2,20 +2,24 @@
 # ==============================================================================
 # PROJEK: STUDIO-STOCK-ENGINE - ENJIN VLM OCR & AUDIT KUALITI IMEJ (F03)
 # LOKASI: /home/braderdin/studio-stock-engine/core_mini_engine/F03_hf_qwen35_vlm_auditor.py
-# MODEL : Qwen3.5-4B-UD-Q4_K_XL.gguf + mmproj-F16.gguf pada braderdin007/mini-engine
+# MODEL : Qwen3.5-4B-UD-Q4_K_XL.gguf + Projektor mmproj-F16.gguf (braderdin007/mini-engine)
 # API   : /vlm_chat (Maksimum 15 panggilan serentak + Auto-Queue & Auto-Unload)
 #
+# NOTA PENTING RUJUKAN README RASMI QWEN3.5-4B-GGUF & PROJEKTOR F16 (2026-12-23):
+# [1] PROJEKTOR VISUAL (mmproj-F16.gguf): Pengekod imej F16 ketepatan penuh (unified
+#     early-fusion VLM) untuk OCR tajam, kiraan objek & pemahaman susun atur.
+# [2] FORMAT IMEJ LOSSLESS: Guna PNG/WEBP (BUKAN JPEG) pada 384px (lalai pantas) atau
+#     512px (OCR jelas). Ujian live 512px PNG: 5/5 OK, RAM 16.11-16.13 GiB (3.6x ringan
+#     daripada D16), warna semula jadi sangat tepat & 4/5 OCR tepat 100%.
+# [3] SAMPLING OCR OPTIMUM: repeat_penalty=1.0 (benar teks berulang seperti 'Ho Ho Ho!'),
+#     presence_penalty=0.0 (sifar language mixing), top_k=20, top_p=0.80.
+# [4] PENGGUNAAN TERBAIK: Audit pantas stok gambar, warna latar semula jadi & OCR ringan.
+#     Untuk grid objek padat / teks halus kritikal sifar halusinasi -> guna D16 (Qwen4).
+#
 # FUNGSI TERAS:
-# 1. Pemprosesan VLM terasing 1 imej per panggilan (stateless) dengan mampatan
-#    pintar JPEG (`default_image_dim_px=384`, maksimum `512px`) untuk kelajuan CPU.
-# 2. Menyokong 3 mod penggunaan terus untuk enjin pengeluaran:
-#    - `analyze_single_image()` : Laporan OCR English padat (~40 perkataan)
-#      merangkumi objek, teks kelihatan & perincian latar belakang penuh,
-#      atau jawapan bebas apabila `custom_prompt` dibekalkan.
-#    - `audit_stock_image_quality()` : Audit komersial stok (mengesan artifak,
-#      kecacatan anatomi/jari, teks/tera air tidak diingini, kabur, serta
-#      pengesanan kehadiran manusia/wajah jika diminta).
-# 3. Memulangkan metadata & metrik slot pelayan tanpa menulis ke `.db`.
+# 1. `analyze_single_image()`     : Laporan OCR & latar belakang atau `custom_prompt`.
+# 2. `audit_stock_image_quality()`: Audit komersial stok (artifak, anatomi, tera air).
+# 3. Pulangkan blok `usage` & `meta` seragam gaya F30/F31 tanpa menulis ke `.db`.
 # ==============================================================================
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
+from core_mini_engine.F02_hf_qwen35_llm_engine import build_f30_usage_meta_q35
 
 # [PENANDA FUNGSI: F03_01_TETAPAN_LALAI_VLM_QWEN35]
 VLM_MODEL_FILENAME = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
@@ -186,9 +191,10 @@ class MiniQwen35VLMAuditor:
             "system_prompt": sys_p,
             "image_b64": prep["image_b64"],
             "temperature": float(temperature),
-            "top_p": 0.88,
-            "top_k": 30,
-            "repeat_penalty": 1.08,
+            "top_p": 0.80,
+            "top_k": 20,
+            "presence_penalty": 0.0,
+            "repeat_penalty": 1.0,
             "n_ctx": DEFAULT_N_CTX,
             "max_tokens": int(max_tokens),
             "enable_thinking": False,
@@ -242,15 +248,22 @@ class MiniQwen35VLMAuditor:
         obj_count = int(parsed.get("object_count") or 0)
         raw_objs = parsed.get("main_objects")
         objs: List[Any] = raw_objs if isinstance(raw_objs, list) else []
-        vis_txt = str(parsed.get("visible_text") or "NONE").strip()
+        raw_vis = parsed.get("visible_text")
+        if isinstance(raw_vis, list):
+            vis_items = [str(x).strip() for x in raw_vis if str(x).strip()]
+            vis_txt = ", ".join(vis_items) if vis_items else "NONE"
+        else:
+            vis_txt = str(raw_vis or "NONE").strip()
+
         bg_detail = str(parsed.get("background_detail") or "").strip()
+        bg_clean = re.sub(r"^(?:the\s+)?background(?:\s+is|\s+features)?\s+", "", bg_detail, flags=re.IGNORECASE).strip()
 
         if objs and bg_detail:
             obj_str = ", ".join(str(x).strip() for x in objs[:6] if str(x).strip())
             cnt = obj_count if obj_count > 0 else len(objs)
             report = (
                 f"Detected {cnt} objects ({obj_str}) inside the frame, "
-                f"featuring visible text '{vis_txt}', set against a detailed background of {bg_detail.rstrip('.')}."
+                f"featuring visible text '{vis_txt}', set against {bg_clean.rstrip('.')}."
             )
         else:
             report = clean_txt
@@ -271,6 +284,14 @@ class MiniQwen35VLMAuditor:
             "text": report,
             "raw_text": clean_txt,
             "word_count": len(report.split()),
+            **build_f30_usage_meta_q35(
+                usage=raw_res.get("usage") if isinstance(raw_res.get("usage"), dict) else {},
+                metrics=s_metrics,
+                elapsed_sec=elapsed_sec,
+                model_name=f"{VLM_MODEL_FILENAME} + {VLM_MMPROJ_FILENAME}",
+                endpoint=VLM_API_ENDPOINT,
+                preset_code="Q35_VLM_OCR",
+            ),
             "elapsed_sec": elapsed_sec,
             "space_metrics": s_metrics,
             "error": None,

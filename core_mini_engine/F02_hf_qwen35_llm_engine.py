@@ -5,15 +5,22 @@
 # MODEL : Qwen3.5-4B-UD-Q4_K_XL.gguf (2.91 GB) pada braderdin007/mini-engine
 # API   : /llm_chat (Maksimum 15 panggilan serentak + Auto-Queue & Auto-Unload)
 #
+# NOTA PENTING RUJUKAN README RASMI QWEN3.5-4B-GGUF & OPTIMASI (2026-12-23):
+# [1] SENI BINA: 4B dense hibrid, 32 lapisan (8 x [3 Gated DeltaNet + 1 Gated Attention]),
+#     262,144 native ctx (extensible 1.01M YaRN). Sangat ringan RAM (~16.1 GiB pada Space).
+# [2] REPEAT_PENALTY: README rasmi guna 1.0 (mati) untuk semua mod. Nilai tinggi lama
+#     (1.12-1.16) merosakkan kata hubung BM ('yang', 'dan', 'di') -> diturunkan ke 1.0-1.02.
+# [3] PRESENCE_PENALTY: README rasmi beri amaran nilai tinggi (cth 1.5) boleh mencetuskan
+#     'language mixing' (BM bercampur EN) -> dilaras rendah (0.0-0.5) bagi BM bersih.
+# [4] TIADA <think> DALAM HISTORY: Jika guna multi-turn, hantar `clean_text` sahaja
+#     (buang blok <think>...</think> daripada sejarah assistant).
+# [5] TIADA SOFT SWITCH: Qwen3.5 tidak menyokong /think atau /nothink dalam prompt;
+#     kawal melalui parameter `enable_thinking=True/False`.
+#
 # CIRI UTAMA:
-# 1. Pemprosesan Single-Turn Terasing (Stateless) supaya sejarah perbualan lama
-#    tidak mencemari tetingkap konteks 16,384 token (`DEFAULT_N_CTX`).
-# 2. Menyokong kedua-dua mod penaakulan (`enable_thinking=True`) dan mod pantas
-#    (`enable_thinking=False` / `no_thinking=True`).
-# 3. Membenarkan fail pengimport menghantar `system_prompt` bebas (kosong atau
-#    khusus) tanpa dipaksa templat dalaman, bersama 6 preset Mood (`M1`–`M6`).
-# 4. Menyediakan helper `generate_json_strict()` dengan pengesahan `json.loads()`,
-#    pembersihan blok `<think>` / pagar markdown, serta cubaan semula pintar.
+# 1. Pemprosesan Single-Turn Terasing (Stateless) dengan `DEFAULT_N_CTX=16384`.
+# 2. Menyokong mod penaakulan & mod pantas bersama 6 preset BM (M1-M6) + 3 preset rasmi.
+# 3. Helper `generate_json_strict()` + blok `usage` & `meta` seragam gaya F30/F31.
 # ==============================================================================
 
 from __future__ import annotations
@@ -35,7 +42,7 @@ from core_mini_engine.F01_hf_mini_space_guard import get_mini_space_guard
 # [PENANDA FUNGSI: F02_01_TETAPAN_LALAI_DAN_PRESET_MOOD_QWEN35]
 LLM_MODEL_FILENAME = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
 LLM_API_ENDPOINT = "/llm_chat"
-DEFAULT_N_CTX: int = 8192
+DEFAULT_N_CTX: int = 16384
 DEFAULT_MAX_TOKENS: int = 6500
 
 MOOD_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -44,42 +51,72 @@ MOOD_PRESETS: Dict[str, Dict[str, Any]] = {
         "temperature": 0.18,
         "top_p": 0.75,
         "top_k": 20,
-        "repeat_penalty": 1.12,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
     },
     "M2_ANALISIS_TEPAT": {
         "label": "Mood 2 :: Analisis Teknikal, Penapisan & Rumusan",
         "temperature": 0.24,
         "top_p": 0.78,
-        "top_k": 22,
-        "repeat_penalty": 1.14,
+        "top_k": 20,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
     },
     "M3_FAKTA_KETAT": {
         "label": "Mood 3 :: Fakta & Pemerhatian Objektif",
         "temperature": 0.30,
         "top_p": 0.80,
-        "top_k": 25,
-        "repeat_penalty": 1.15,
+        "top_k": 20,
+        "presence_penalty": 0.1,
+        "repeat_penalty": 1.0,
     },
     "M4_ULASAN_SEIMBANG": {
         "label": "Mood 4 :: Ulasan Seimbang & Kurator",
         "temperature": 0.38,
         "top_p": 0.84,
-        "top_k": 30,
-        "repeat_penalty": 1.16,
+        "top_k": 20,
+        "presence_penalty": 0.15,
+        "repeat_penalty": 1.02,
     },
     "M5_SEMBANG_KOMUNITI": {
         "label": "Mood 5 :: Gaya Penceritaan Santai & Mesra",
         "temperature": 0.45,
         "top_p": 0.86,
-        "top_k": 35,
-        "repeat_penalty": 1.15,
+        "top_k": 20,
+        "presence_penalty": 0.2,
+        "repeat_penalty": 1.02,
     },
     "M6_KREATIF_INSPIRASI": {
         "label": "Mood 6 :: Penjanaan Konsep & Prompt Visual Kreatif",
         "temperature": 0.52,
         "top_p": 0.88,
-        "top_k": 40,
-        "repeat_penalty": 1.16,
+        "top_k": 20,
+        "presence_penalty": 0.3,
+        "repeat_penalty": 1.02,
+    },
+    "Q35_INSTRUCT_GENERAL": {
+        "label": "Rasmi Qwen3.5 :: Non-Thinking Am (pp 0.5 elak campur bahasa)",
+        "temperature": 0.70,
+        "top_p": 0.80,
+        "top_k": 20,
+        "presence_penalty": 0.5,
+        "repeat_penalty": 1.0,
+    },
+    "Q35_THINKING_CODING": {
+        "label": "Rasmi Qwen3.5 :: Thinking Kod / Ketepatan Tinggi",
+        "temperature": 0.60,
+        "top_p": 0.95,
+        "top_k": 20,
+        "presence_penalty": 0.0,
+        "repeat_penalty": 1.0,
+    },
+    "Q35_THINKING_GENERAL": {
+        "label": "Rasmi Qwen3.5 :: Thinking Am (pp 0.5 elak campur bahasa)",
+        "temperature": 1.00,
+        "top_p": 0.95,
+        "top_k": 20,
+        "presence_penalty": 0.5,
+        "repeat_penalty": 1.0,
     },
 }
 
@@ -88,6 +125,54 @@ _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE | r
 
 
 # [PENANDA FUNGSI: F02_02_PEMBERSIH_OUTPUT_DAN_PENGESAH_JSON]
+def build_f30_usage_meta_q35(
+    *,
+    usage: Optional[Dict[str, Any]],
+    metrics: Optional[Dict[str, Any]],
+    elapsed_sec: float,
+    model_name: str,
+    endpoint: str,
+    preset_code: str = "",
+) -> Dict[str, Any]:
+    """Membina blok `usage` & `meta` gaya F30/F31 yang seragam untuk F02 & F03."""
+    u: Dict[str, Any] = usage if isinstance(usage, dict) else {}
+    m: Dict[str, Any] = metrics if isinstance(metrics, dict) else {}
+    raw_snap = m.get("pool_snapshot")
+    snap: Dict[str, Any] = raw_snap if isinstance(raw_snap, dict) else {}
+    raw_p_det = u.get("prompt_tokens_details")
+    p_det: Dict[str, Any] = raw_p_det if isinstance(raw_p_det, dict) else {}
+
+    in_tok = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
+    out_tok = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
+    cached_tok = int(p_det.get("cached_tokens") or u.get("cached_tokens") or 0)
+    total_tok = int(u.get("total_tokens") or (in_tok + out_tok))
+
+    ram_gib = snap.get("ram_used_gb") or snap.get("ram_used_gib") or 0.0
+    ram_pct = snap.get("ram_percent") or snap.get("ram_used_pct") or 0.0
+
+    return {
+        "usage": {
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cached_tokens": cached_tok,
+            "total_tokens": total_tok,
+        },
+        "meta": {
+            "provider": "mini_engine_local",
+            "model": model_name,
+            "endpoint": endpoint,
+            "preset_code": preset_code,
+            "elapsed_s": round(float(elapsed_sec or 0.0), 3),
+            "queue_wait_s": round(float(m.get("queue_wait_sec") or 0.0), 3),
+            "infer_s": round(float(m.get("infer_sec") or 0.0), 3),
+            "ram_used_gib": round(float(ram_gib), 2),
+            "ram_percent": round(float(ram_pct), 1),
+        },
+        "elapsed_s": round(float(elapsed_sec or 0.0), 3),
+        "endpoint": endpoint,
+    }
+
+
 def extract_thinking_and_clean_text(raw_text: str) -> Dict[str, str]:
     """Memisahkan blok `<think>...</think>` daripada jawapan akhir yang bersih."""
     txt = str(raw_text or "")
@@ -180,6 +265,7 @@ class MiniQwen35LLMEngine:
             "temperature": eff_temp,
             "top_p": eff_top_p,
             "top_k": eff_top_k,
+            "presence_penalty": float(preset.get("presence_penalty", 0.0)),
             "repeat_penalty": eff_rep,
             "n_ctx": max(2048, min(32768, int(n_ctx))),
             "max_tokens": max(64, min(16384, int(max_tokens))),
@@ -227,6 +313,14 @@ class MiniQwen35LLMEngine:
             "enable_thinking": eff_thinking,
             "text": split_out["clean_text"],
             "thinking_text": split_out["thinking_text"],
+            **build_f30_usage_meta_q35(
+                usage=usage,
+                metrics=s_metrics,
+                elapsed_sec=elapsed_sec,
+                model_name=LLM_MODEL_FILENAME,
+                endpoint=LLM_API_ENDPOINT,
+                preset_code=str(mood_code or "").strip().upper(),
+            ),
             "prompt_tokens": int(usage.get("prompt_tokens") or 0),
             "completion_tokens": int(usage.get("completion_tokens") or 0),
             "elapsed_sec": elapsed_sec,

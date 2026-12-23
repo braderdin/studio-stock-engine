@@ -56,9 +56,10 @@ _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", flags=re.IGNORECASE | r
 def _prepare_vlm_image_b64(
     image_source: Union[str, Path, bytes, Image.Image],
     max_dim_px: int = DEFAULT_IMAGE_DIM_PX,
-    jpeg_quality: int = 88,
+    image_format: str = "PNG",
+    webp_quality: int = 95,
 ) -> Dict[str, Any]:
-    """Menyelaras dimensi imej (384px/512px), menajamkan teks halus & menukar ke base64."""
+    """Menyelaras dimensi imej (384px/512px), menajamkan teks halus & menukar ke data URI PNG/WEBP lossless."""
     cap_dim = max(128, min(MAX_IMAGE_DIM_PX, int(max_dim_px)))
 
     if isinstance(image_source, Image.Image):
@@ -86,14 +87,22 @@ def _prepare_vlm_image_b64(
         rgb = rgb.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=2))
         new_w, new_h = rgb.size
         buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
-        raw_jpg = buf.getvalue()
+        fmt = "WEBP" if str(image_format).upper() == "WEBP" else "PNG"
+        if fmt == "WEBP":
+            rgb.save(buf, format="WEBP", quality=int(webp_quality), lossless=True, method=4)
+            mime = "image/webp"
+        else:
+            rgb.save(buf, format="PNG", optimize=True)
+            mime = "image/png"
+        raw_bytes_out = buf.getvalue()
 
+    b64_str = base64.b64encode(raw_bytes_out).decode("ascii")
     return {
-        "image_b64": base64.b64encode(raw_jpg).decode("ascii"),
+        "image_b64": f"data:{mime};base64,{b64_str}",
+        "image_format": fmt,
         "orig_dimensions": f"{orig_w}x{orig_h}",
         "dimensions": f"{new_w}x{new_h}",
-        "compressed_kb": round(len(raw_jpg) / 1024.0, 2),
+        "compressed_kb": round(len(raw_bytes_out) / 1024.0, 2),
     }
 
 
@@ -138,6 +147,7 @@ class MiniQwen35VLMAuditor:
         image_index: int = 1,
         total_images: int = 1,
         image_max_dim: int = DEFAULT_IMAGE_DIM_PX,
+        image_format: str = "PNG",
         topic_hint: str = "",
         custom_prompt: str = "",
         custom_system_prompt: str = "",
@@ -151,7 +161,7 @@ class MiniQwen35VLMAuditor:
           dengan perincian latar belakang penuh tanpa pemotongan.
         """
         t0 = time.perf_counter()
-        prep = _prepare_vlm_image_b64(image_source, max_dim_px=image_max_dim)
+        prep = _prepare_vlm_image_b64(image_source, max_dim_px=image_max_dim, image_format=image_format)
         is_custom = bool(str(custom_prompt or "").strip())
 
         if is_custom:

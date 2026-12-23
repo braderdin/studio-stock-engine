@@ -3,7 +3,7 @@
 # PROJEK: STUDIO-STOCK-ENGINE - ENJIN VLM OCR & AUDIT KUALITI IMEJ QWEN4 (D16)
 # LOKASI: /home/braderdin/studio-stock-engine/core_qwen_turbo/D16_qwen4_35b_a3b_vlm_auditor.py
 # MODEL : Qwen4-35B-A3B-UD-Q4_K_M + mmproj-BF16.gguf pada braderdin007/qwen-turbo-engine
-# API   : /vlm_chat (10 slot selari, 262K total ctx / ~26K per slot, resolusi lalai 768px / maks 1280px)
+# API   : /vlm_chat (10 slot selari, 262K total ctx / ~26K per slot, resolusi 384px / 512px / lalai 768px / maks 1280px)
 # ==============================================================================
 
 from __future__ import annotations
@@ -44,6 +44,13 @@ VLM_API_ENDPOINT = "/vlm_chat"
 DEFAULT_MAX_TOKENS: int = 4096
 DEFAULT_IMAGE_DIM_PX: int = 768
 MAX_IMAGE_DIM_PX: int = 1280
+
+IMAGE_DIM_PRESETS: Dict[str, int] = {
+    "FAST_384": 384,       # Tanpa teks / imbasan pantas
+    "BALANCED_512": 512,   # Audit umum & objek sederhana
+    "OCR_768": 768,        # Bacaan teks jelas & objek terperinci (lalai)
+    "ULTRA_1280": 1280,    # Teks sangat halus / grafik padat
+}
 
 
 # [PENANDA FUNGSI: D16_02_PEMPROSESAN_IMEJ_VLM_PINTAR]
@@ -117,7 +124,8 @@ class Qwen4VLMAuditor:
         image_source: Union[str, Path, bytes, Image.Image],
         image_index: int = 1,
         total_images: int = 1,
-        image_max_dim: int = DEFAULT_IMAGE_DIM_PX,
+        image_max_dim: Optional[int] = None,
+        dim_preset: str = "OCR_768",
         image_format: str = "PNG",
         enhance_ocr: bool = True,
         topic_hint: str = "",
@@ -131,9 +139,13 @@ class Qwen4VLMAuditor:
         max_retries: int = 2,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
+        eff_dim = int(image_max_dim) if image_max_dim is not None else IMAGE_DIM_PRESETS.get(
+            str(dim_preset or "OCR_768").strip().upper(),
+            DEFAULT_IMAGE_DIM_PX,
+        )
         prep = _prepare_vlm_image_b64(
             image_source,
-            max_dim_px=image_max_dim,
+            max_dim_px=eff_dim,
             image_format=image_format,
             enhance_ocr=enhance_ocr,
         )
@@ -373,6 +385,7 @@ class Qwen4VLMAuditor:
             "default_max_tokens": DEFAULT_MAX_TOKENS,
             "default_image_dim_px": DEFAULT_IMAGE_DIM_PX,
             "max_image_dim_px": MAX_IMAGE_DIM_PX,
+            "image_dim_presets": IMAGE_DIM_PRESETS,
             "hf_token_configured": bool(self.client.hf_token),
             "sampling_presets": [{"code": k, **v} for k, v in SAMPLING_PRESETS.items()],
         }

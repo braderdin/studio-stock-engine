@@ -3,8 +3,8 @@
 # PROJEK: STUDIO-STOCK-ENGINE
 # MODUL : tools/Z85_sync_qwen4_35b_a3b_engram_q8.py
 # FUNGSI:
-#   Menyegerakkan 7 fail terpilih daripada `unsloth/Qwen4-35B-A3B-GGUF`
-#   (UD-Q4_K_M + mmproj-BF16 + Engram Q8_0 + lesen/README) ke repositori sasaran
+#   Menyegerakkan 9 fail terpilih daripada `unsloth/Qwen4-35B-A3B-GGUF`
+#   (UD-Q4_K_M + mmproj-BF16 + Engram Q8_0 + MTP Q8_0 + lesen/README) ke repositori sasaran
 #   `braderdin007/qwen4-35b-a3b-engram-q8-gguf` menggunakan `SSE_HF_TOKEN`.
 # ==============================================================================
 
@@ -69,6 +69,18 @@ SYNC_MANIFEST: List[Dict[str, str]] = [
         "source_file": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
         "target_file": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
         "label": "Qwen4-35B-A3B Engram Q8_0 (21.8 GB)",
+    },
+    {
+        "source_repo": DEFAULT_SOURCE_REPO,
+        "source_file": "MTP/README.md",
+        "target_file": "MTP/README.md",
+        "label": "MTP README (2.26 kB)",
+    },
+    {
+        "source_repo": DEFAULT_SOURCE_REPO,
+        "source_file": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+        "target_file": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+        "label": "Qwen4-35B-A3B MTP Draft Head Q8_0 (2.01 GB)",
     },
 ]
 

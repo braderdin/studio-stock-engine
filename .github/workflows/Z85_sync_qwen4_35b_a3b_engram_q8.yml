@@ -50,7 +50,7 @@ jobs:
       - name: "4. Pasang huggingface_hub & hf_xet"
         run: pip install -q -U "huggingface-hub>=0.30.0" "hf-xet"
 
-      - name: "5. Segerak 7 Fail Qwen4-35B-A3B + Engram Q8_0 ke Repo Sasaran"
+      - name: "5. Segerak 9 Fail Qwen4-35B-A3B + Engram Q8_0 + MTP Q8_0 ke Repo Sasaran"
         env:
           SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
           HF_XET_HIGH_PERFORMANCE: "1"

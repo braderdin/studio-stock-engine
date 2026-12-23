@@ -1,0 +1,68 @@
+name: "Z85 - Sync Qwen4-35B-A3B UD-Q4_K_M + Engram Q8_0 to HF Vault"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Nama repo model sasaran di Hugging Face"
+        required: true
+        default: "braderdin007/qwen4-35b-a3b-engram-q8-gguf"
+        type: string
+      dry_run:
+        description: "Ujian pengesahan sahaja (tanpa muat naik fail)"
+        required: false
+        default: false
+        type: boolean
+      force_overwrite:
+        description: "Timpa semula fail jika sudah wujud dalam repo"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  sync-qwen4-35b-a3b-engram-q8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: "1. Checkout Repositori"
+        uses: actions/checkout@v4
+
+      - name: "2. Bebaskan Ruang Disk Runner (Untuk Fail 23.7 GB)"
+        run: |
+          echo "=== Sebelum Cuci ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift
+          sudo rm -rf /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          echo "=== Selepas Cuci ==="
+          df -h /
+
+      - name: "3. Sediakan Python 3.12"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "4. Pasang huggingface_hub & hf_xet"
+        run: pip install -q -U "huggingface-hub>=0.30.0" "hf-xet"
+
+      - name: "5. Segerak 7 Fail Qwen4-35B-A3B + Engram Q8_0 ke Repo Sasaran"
+        env:
+          SSE_HF_TOKEN: ${{ secrets.SSE_HF_TOKEN }}
+          HF_XET_HIGH_PERFORMANCE: "1"
+          TARGET_REPO: ${{ inputs.target_repo }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
+        run: |
+          ARGS="--target-repo \"$TARGET_REPO\" --work-dir /tmp"
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "$FORCE_OVERWRITE" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          eval python3 tools/Z85_sync_qwen4_35b_a3b_engram_q8.py $ARGS

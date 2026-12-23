@@ -1,3 +1,1 @@
-"""
-Pakej Modul Teras Qwen-Image-2.1-Turbo (D01 - D14) untuk Studio-Stock-Engine.
-"""
+# Pakej modul klien & utiliti untuk braderdin007/qwen-turbo-engine (Qwen4-35B-A3B)

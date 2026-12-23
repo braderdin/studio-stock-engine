@@ -57,7 +57,7 @@ ENGINE_REGISTRY: Dict[str, Dict[str, Any]] = {
         "engram_rel": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
         "engram_min_mb": 20000.0,
         "port": int(os.getenv("LLAMA_SERVER_PORT", "8081")),
-        "estimated_ram_gib": 30.0,
+        "estimated_ram_gib": 32.0,
         "supports_vision": True,
         "mtp_draft_n_max": int(os.getenv("MTP_DRAFT_N_MAX", "2")),
         "kv_type_k": os.getenv("KV_CACHE_TYPE_K", "q8_0"),
@@ -66,12 +66,12 @@ ENGINE_REGISTRY: Dict[str, Dict[str, Any]] = {
 }
 
 # Konkurensi & Konteks (Pilihan A: 128K total dibahagi merata kepada slot selari)
-MAX_LLM_CONCURRENT = int(os.getenv("MAX_LLM_CONCURRENT", "5"))
-MAX_VLM_CONCURRENT = int(os.getenv("MAX_VLM_CONCURRENT", "5"))
+MAX_LLM_CONCURRENT = int(os.getenv("MAX_LLM_CONCURRENT", "10"))
+MAX_VLM_CONCURRENT = int(os.getenv("MAX_VLM_CONCURRENT", "10"))
 MAX_TOTAL_WORKERS = MAX_LLM_CONCURRENT + MAX_VLM_CONCURRENT
 PARALLEL_SLOTS = int(os.getenv("PARALLEL_SLOTS", str(MAX_LLM_CONCURRENT)))
 
-DEFAULT_N_CTX = int(os.getenv("DEFAULT_N_CTX", "131072"))
+DEFAULT_N_CTX = int(os.getenv("DEFAULT_N_CTX", "262144"))
 DEFAULT_MAX_TOKENS = int(os.getenv("DEFAULT_MAX_TOKENS", "8192"))
 
 # Pengurusan Memori & Auto-Unload (1 jam)

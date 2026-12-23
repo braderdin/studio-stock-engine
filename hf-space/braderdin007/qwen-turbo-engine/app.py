@@ -56,10 +56,12 @@ ENGINE_REGISTRY: Dict[str, Dict[str, Any]] = {
         "mmproj_min_mb": 850.0,
         "engram_rel": "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
         "engram_min_mb": 20000.0,
+        "mtp_rel": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+        "mtp_min_mb": 1900.0,
         "port": int(os.getenv("LLAMA_SERVER_PORT", "8081")),
         "estimated_ram_gib": 32.0,
         "supports_vision": True,
-        "mtp_draft_n_max": int(os.getenv("MTP_DRAFT_N_MAX", "2")),
+        "mtp_draft_n_max": int(os.getenv("MTP_DRAFT_N_MAX", "3")),
         "kv_type_k": os.getenv("KV_CACHE_TYPE_K", "q8_0"),
         "kv_type_v": os.getenv("KV_CACHE_TYPE_V", "q8_0"),
     }
@@ -363,6 +365,7 @@ def _detect_qwen4_flags(help_txt: str) -> Dict[str, bool]:
         "lazy_mode": "--lazy-mode" in help_txt,
         "override_tensor": "-ot" in help_txt or "--override-tensor" in help_txt,
         "spec_draft_mtp": "--spec-type" in help_txt and "--spec-draft-n-max" in help_txt,
+        "model_draft_flag": "-md" in help_txt or "--model-draft" in help_txt,
         "kv_quant_ctk_ctv": "-ctk" in help_txt and "-ctv" in help_txt,
         "flash_attn": "--flash-attn" in help_txt or "-fa" in help_txt,
         "parallel_slots": "-np" in help_txt or "--parallel" in help_txt,
@@ -407,6 +410,7 @@ def hydrate_disk_cache(force: bool = False, engine_id: str = DEFAULT_ENGINE_ID) 
                 ("model_rel", "model_min_mb"),
                 ("mmproj_rel", "mmproj_min_mb"),
                 ("engram_rel", "engram_min_mb"),
+                ("mtp_rel", "mtp_min_mb"),
             ):
                 rel = spec.get(path_key)
                 if not rel:
@@ -470,6 +474,7 @@ class ManagedServerProcess:
         model_path = DISK_CACHE_DIR / self.spec["model_rel"]
         mmproj_path = DISK_CACHE_DIR / self.spec["mmproj_rel"] if self.spec.get("mmproj_rel") else None
         engram_path = DISK_CACHE_DIR / self.spec["engram_rel"] if self.spec.get("engram_rel") else None
+        mtp_path = DISK_CACHE_DIR / self.spec["mtp_rel"] if self.spec.get("mtp_rel") else None
 
         cmd: List[str] = [
             str(bin_path),
@@ -494,6 +499,8 @@ class ManagedServerProcess:
         if flags["override_tensor"]:
             cmd.extend(["-ot", "per_layer_token_embd=CPU"])
         if flags["spec_draft_mtp"] and int(self.spec.get("mtp_draft_n_max", 0)) > 0:
+            if mtp_path and mtp_path.exists() and flags.get("model_draft_flag"):
+                cmd.extend(["-md", str(mtp_path)])
             cmd.extend(["--spec-type", "draft-mtp", "--spec-draft-n-max", str(self.spec["mtp_draft_n_max"])])
         if flags["kv_quant_ctk_ctv"]:
             cmd.extend(["-ctk", str(self.spec.get("kv_type_k", "q8_0")), "-ctv", str(self.spec.get("kv_type_v", "q8_0"))])

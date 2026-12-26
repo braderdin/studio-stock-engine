@@ -3,10 +3,10 @@
   "active_db": "G_creative_archive_001.db",
   "shard_number": 1,
   "max_size_mb": 30.0,
-  "current_size_mb": 0.9375,
+  "current_size_mb": 0.957,
   "total_shards": 1,
   "shards": [
     "G_creative_archive_001.db"
   ],
-  "updated_at_utc": "2026-12-26T00:31:43.040565+00:00"
+  "updated_at_utc": "2026-12-26T03:25:32.240609+00:00"
 }

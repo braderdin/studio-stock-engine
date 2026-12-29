@@ -226,7 +226,7 @@ __marimo__/
 
 
 # folder repo vscode
-.archive-txt
+.archive-txt/
 temp/
 .env.local
 key-generate/
